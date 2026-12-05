@@ -29,7 +29,7 @@ namespace X13.WebUI {
     // resolveEditorView is an optional per-consumer hook (rootTopic, childTopic) ->
     // ViewRowDto.EditorView override ("value" or null for "use the default") - Workspace
     // never passes one (its rows always use the default), InspectorChildrenViewProvider
-    // uses it to give a DevicePLC document's "src" child the multi-line JS editor.
+    // uses it for a child its parent describes as "multiline" in Children (pa0/src).
     /// <param name="post">Queues work for the engine thread. Omitted means "run it here, now",
     /// which is both what the tests want and what lets this controller be converted ahead of the
     /// others: an unconverted caller keeps today's synchronous behaviour and still compiles.</param>
@@ -187,6 +187,7 @@ namespace X13.WebUI {
           Readonly = template.Readonly,
           OptionsKey = template.OptionsKey,
           Options = template.Options,
+          EditorArgs = template.EditorArgs,
           EditorView = template.EditorView,
           // The only row that carries it, and the only one that needs to: a tree's root row is
           // the open document's own topic, and the breadcrumb bar of that document is the sole
@@ -389,6 +390,7 @@ namespace X13.WebUI {
       if(row.Readonly) dto["readonly"] = row.Readonly;
       if(!string.IsNullOrEmpty(row.AltView)) dto["altView"] = row.AltView;
       if(row.Options != null) dto["options"] = row.Options;
+      if(row.EditorArgs != null) dto["editorArgs"] = row.EditorArgs;
       if(!string.IsNullOrEmpty(row.EditorView)) dto["editorView"] = row.EditorView;
       _send(dto);
     }
@@ -433,6 +435,10 @@ namespace X13.WebUI {
       }
       if(previous == null || !JsonTreeRowHelpers.StringEquals(previous.OptionsKey, row.OptionsKey)) {
         dto["options"] = row.Options ?? JSC.JSValue.Null;
+        changed = true;
+      }
+      if(previous == null || !JsonTreeRowHelpers.JsonEquals(previous.EditorArgs, row.EditorArgs)) {
+        dto["editorArgs"] = row.EditorArgs ?? JSC.JSValue.Null;
         changed = true;
       }
       if(previous == null || !JsonTreeRowHelpers.StringEquals(previous.EditorView, row.EditorView)) {

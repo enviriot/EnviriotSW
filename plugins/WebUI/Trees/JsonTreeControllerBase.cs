@@ -239,6 +239,8 @@ namespace X13.WebUI {
       if(!JsonTreeRowHelpers.IsDefaultValue(row.Value)) dto["value"] = row.Value;
       if(row.Readonly) dto["readonly"] = row.Readonly;
       if(row.Options != null) dto["options"] = row.Options;
+      if(row.EditorArgs != null) dto["editorArgs"] = row.EditorArgs;
+      if(row.Buttons != null) dto["buttons"] = row.Buttons;
       _send(dto);
     }
 
@@ -273,6 +275,14 @@ namespace X13.WebUI {
       }
       if(previous == null || !JsonTreeRowHelpers.StringEquals(previous.OptionsKey, row.OptionsKey)) {
         dto["options"] = row.Options ?? JSC.JSValue.Null;
+        changed = true;
+      }
+      if(previous == null || !JsonTreeRowHelpers.JsonEquals(previous.EditorArgs, row.EditorArgs)) {
+        dto["editorArgs"] = row.EditorArgs ?? JSC.JSValue.Null;
+        changed = true;
+      }
+      if(previous == null || !JsonTreeRowHelpers.JsonEquals(previous.Buttons, row.Buttons)) {
+        dto["buttons"] = row.Buttons ?? JSC.JSValue.Null;
         changed = true;
       }
 

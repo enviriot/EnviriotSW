@@ -87,6 +87,14 @@ namespace X13.WebUI {
       return left.Equals(right);
     }
 
+    // Объекты по содержимому, а не по ссылке: параметры пресета собираются заново для каждой строки.
+    internal static bool JsonEquals(JSC.JSValue left, JSC.JSValue right) {
+      bool leftEmpty = left == null || !left.Defined || left.IsNull;
+      bool rightEmpty = right == null || !right.Defined || right.IsNull;
+      if(leftEmpty || rightEmpty) return leftEmpty == rightEmpty;
+      return object.ReferenceEquals(left, right) || JsLib.Stringify(left) == JsLib.Stringify(right);
+    }
+
     // A row's "value" counts as the client's default (view-store.js's normalizeRow()
     // falls back to '') when it's absent or an empty string - used by SendAdd to skip
     // the field on evnt.add rows instead of sending an empty value every time.

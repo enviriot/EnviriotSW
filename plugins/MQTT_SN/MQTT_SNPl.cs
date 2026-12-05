@@ -80,9 +80,25 @@ namespace X13.Periphery {
     /// Так оба шлюза уже обрабатывали исходное значение.</para></remarks>
     public void Start() {
       Configure();
+      DeclareManifestSchema();
       X13.LogramPLC.LP_Tree.ImportTypes();
       _gates.Add(new MsGUdp(this));
       MsGSerial.Init(this);
+    }
+
+    /// <summary>Раздел MQTT-SN общей схемы манифеста.</summary>
+    /// <remarks>identity у tag: по тегу WebUI находит шаблон Children, из которого создан ребёнок устройства (учёт rc).
+    /// model и отчёты устройства описаны с attr 3: Inspector показывает их только для чтения и не предлагает удалить.</remarks>
+    internal static void DeclareManifestSchema() {
+      Topic.root.Get(Repo.MANIFEST_SCHEMA).PopulateState(JsLib.ParseJson(@"{""mi"":{""MQTT-SN"":{""attr"":1,""mi"":{"
+        + @"""model"":{""attr"":3,""hint"":""device model reported by the device""},"
+        + @"""tag"":{""attr"":3,""identity"":true},"
+        + @"""convIn"":{""default"":"""",""editor"":""JS"",""hint"":""value converter for input""},"
+        + @"""convOut"":{""default"":"""",""editor"":""JS"",""hint"":""value converter for output""},"
+        + @"""suppressed"":{""default"":true},"
+        + @"""AvailablePins"":{""attr"":3,""editor"":""ByteArray"",""hint"":""GPIO available to the PLC, reported by the device""},"
+        + @"""AvailableUarts"":{""attr"":3,""editor"":""Integer"",""hint"":""UARTs available to the PLC, reported by the device""},"
+        + @"""SupressInputs"":{""attr"":3,""editor"":""ByteArray"",""hint"":""mask of suppressed inputs""}}}}}"));
     }
 
     /// <summary>Настройки применяются до открытия UDP/UART; повторный вызов не дублирует подписки.</summary>

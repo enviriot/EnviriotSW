@@ -79,8 +79,13 @@ namespace X13.WebUI.Helpers {
       return item;
     }
 
+    /// <summary>Редакторы, которым нужны варианты из источника enum.</summary>
+    public static bool UsesEnum(string editor) {
+      return editor == "Enum" || editor == "Status";
+    }
+
     public static string Resolve(Topic topic, string editor) {
-      if(topic == null || editor != "Enum") return null;
+      if(topic == null || !UsesEnum(editor)) return null;
 
       string enumSource = topic.GetField("enum").AsString(null);
       if(!string.IsNullOrWhiteSpace(enumSource)) return enumSource;

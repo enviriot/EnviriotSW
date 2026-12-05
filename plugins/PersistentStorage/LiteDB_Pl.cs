@@ -79,8 +79,8 @@ namespace X13.PersistentStorage {
       // установленного поддерева в Xst.Prepare. Обновлять нужно оба уровня.
       // TODO: заменить ручной порог UserVersion отпечатком ресурса. Это не отменит проверку ver
       // и потребует повторного прохода импорта для существующих баз.
-      if(_db.UserVersion < 4) {
-        _db.UserVersion = 4;
+      if(_db.UserVersion < 5) {
+        _db.UserVersion = 5;
         ImportDefault();
       }
     }

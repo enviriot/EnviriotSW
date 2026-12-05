@@ -37,7 +37,7 @@ export class ViewStore {
     if(!patch || !patch.vid) return;
     const index = this.rows.findIndex((row) => row.vid === patch.vid);
     if(index < 0) return;
-    const allowed = ['expander', 'icon', 'editor', 'value', 'readonly', 'altView', 'options', 'editorView', 'info', 'srcVer', 'actVer', 'downloadEnabled', 'removeEnabled', 'plcModified',
+    const allowed = ['expander', 'icon', 'editor', 'value', 'readonly', 'altView', 'options', 'editorArgs', 'buttons', 'editorView', 'info', 'srcVer', 'actVer', 'downloadEnabled', 'removeEnabled',
       'x', 'y', 'width', 'height', 'constructorArgs', 'constructorRows', 'configurationError', 'pins', 'pinDirection', 'pinIndex', 'pinError', 'constantEditable', 'sourceVid', 'sourceLocal', 'sourcePath', 'trace', 'color', 'displayValue'];
     const next = { ...this.rows[index] };
     for(const key of allowed) {
@@ -119,13 +119,14 @@ function normalizeRow(row) {
     readonly: !!row.readonly,
     ...(Object.prototype.hasOwnProperty.call(row, 'altView') ? { altView: row.altView } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'options') ? { options: row.options } : {}),
+    ...(Object.prototype.hasOwnProperty.call(row, 'editorArgs') ? { editorArgs: row.editorArgs } : {}),
+    ...(Object.prototype.hasOwnProperty.call(row, 'buttons') ? { buttons: row.buttons } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'editorView') ? { editorView: row.editorView } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'info') ? { info: row.info } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'srcVer') ? { srcVer: row.srcVer } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'actVer') ? { actVer: row.actVer } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'downloadEnabled') ? { downloadEnabled: !!row.downloadEnabled } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'removeEnabled') ? { removeEnabled: !!row.removeEnabled } : {}),
-    ...(Object.prototype.hasOwnProperty.call(row, 'plcModified') ? { plcModified: row.plcModified } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'x') ? { x: row.x } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'y') ? { y: row.y } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, 'width') ? { width: row.width } : {}),

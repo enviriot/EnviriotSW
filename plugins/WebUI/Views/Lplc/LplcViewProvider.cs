@@ -53,7 +53,28 @@ namespace X13.WebUI {
       LplcGraphController controller = new LplcGraphController(_send, program, ForgetRoot, _post);
       _open[program] = controller;
       controller.Open();
+      RunOnOpenActions(program);
       return ViewOpResult.Open(LplcModel.ViewName, controller.RootVid, program.name);
+    }
+
+    /// <summary>Вызывает действия программы с onOpen - у Ext/LogramPLC это Build.</summary>
+    /// <remarks>Раньше Build при открытии вызывал браузер, зная имя действия MQTT_SN. Теперь это решает описание
+    /// типа, а вызывает сервер - после подписки контроллера, чтобы пересчитанное сравнение (LPLC.modified)
+    /// дошло до кнопок. Автооткрытие (ViewSession.HandleOpenAuto) проходит через этот же Open.
+    /// Ответа никто не ждёт, поэтому ошибка уходит в журнал.</remarks>
+    private static void RunOnOpenActions(Topic program) {
+      foreach(MenuBuilder.ActionEntry action in MenuBuilder.ResolveActions(program)) {
+        if(!action.Descriptor.AsBool("onOpen", false)) continue;
+        string name = action.Name;
+        ViewOpResult result = TopicRpcDispatcher.ExecuteAction(program, name, JSC.JSValue.Undefined);
+        if(result.Continuation != null) result.Continuation(r => ReportOnOpen(program, name, r));
+        else ReportOnOpen(program, name, result);
+      }
+    }
+
+    private static void ReportOnOpen(Topic program, string action, ViewOpResult result) {
+      if(result == null || result.Ok) return;
+      Log.Warning("{0}: {1} on open - {2}", program.path, action, result.ErrorMessage ?? result.ErrorCode);
     }
 
     /// <summary>Drag-to-move writes LPLC.pos; a shown, unlinked block input accepts a numeric constant.</summary>
@@ -188,6 +209,7 @@ namespace X13.WebUI {
         if(cmd == "bind") return Bind(target, args, prim);
         if(cmd == "unbind") {
           target.Topic.SetField(LplcModel.VarInputField, JSC.JSValue.Null, prim);
+          ClearOutsideBind(target.Topic, prim);
           return ViewOpResult.Success();
         }
         break;
@@ -281,6 +303,12 @@ namespace X13.WebUI {
       }
       LplcModel.ClearLinks(program, feeds, prim, element);
       return TopicRpcDispatcher.Execute(element, "delete", null, prim);
+    }
+
+    // Disconnect входа переменной снимает и внешнюю привязку Logram.bind - как Disconnect точки переменной в
+    // Logram (LogramViewProvider, unbind). Поле трогается, только если оно есть.
+    private static void ClearOutsideBind(Topic t, Topic prim) {
+      if(LplcModel.IsBoundOutside(t)) t.SetField(LplcModel.OutsideBindField, JSC.JSValue.Null, prim);
     }
 
     /// <summary>Connects the sink (an input pin, a variable or a Pin) to args.source - an output pin, a

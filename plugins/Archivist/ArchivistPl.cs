@@ -6,6 +6,7 @@ using System.Linq;
 using System.IO;
 using System.Runtime;
 using System.Threading;
+using System.Threading.Tasks;
 using X13.Repository;
 using NiL.JS.Extensions;
 using JSC = NiL.JS.Core;
@@ -75,11 +76,16 @@ namespace X13.Archivist {
         throw new InvalidOperationException("Archivist.Open(" + _dir + ") failed", err);
       }
       _verboseSR =JsExtLib.EnsureCfg(Owner, "verbose", Topic.Attribute.Required | Topic.Attribute.Config, v => verbose = v, false);
+      // Раздел Arch общей схемы манифеста: Inspector предлагает его в меню Add.
+      Topic.root.Get(Repo.MANIFEST_SCHEMA).PopulateState(JsLib.ParseJson(@"{""mi"":{""Arch"":{""default"":{""enable"":true,""keep"":365.25},""mi"":{""enable"":{""default"":true},""keep"":{""default"":365.25,""hint"":""keep archive in days""}}}}}"));
       _allSub = Topic.Subscribe(SubFunc);
       // Поставщик регистрируется после открытия хранилища, а не в конструкторе: хост упорядочивает Start по приоритету, но не создание экземпляров через MEF.
       // Сохраняем именно этот экземпляр делегата, чтобы Stop распознал его по ссылке.
       _aQuery = AQuery;
       JsExtLib.AQuery = _aQuery;
+      var arch = JSC.JSObject.CreateObject();
+      arch["Query"] = JsExtLib.Context.ProxyValue(new Func<JSC.JSValue, JSC.JSValue, int, JSC.JSValue, Task<JSL.Array>>(AQueryJS));
+      JsExtLib.Context.DefineVariable("Arch").Assign(arch);
     }
 
     public void Tick() {
@@ -99,6 +105,7 @@ namespace X13.Archivist {
       if(_aQuery != null && ReferenceEquals(JsExtLib.AQuery, _aQuery)) {
         JsExtLib.AQuery = null;
       }
+      // Arch остаётся объявленным в контексте, но без поставщика Arch.Query выбрасывает исключение.
       _aQuery = null;
       // Подпиской EnsureCfg владеет вызывающая сторона.
       _verboseSR?.Dispose();
@@ -294,6 +301,33 @@ namespace X13.Archivist {
       var names = topics ?? new string[0];
       return string.Format("Archivist.AQuery {0} topic(s) [{1:yyMMdd'T'HHmmss} .. {2:yyMMdd'T'HHmmss}] count={3} -> {4}, {5:n0} row(s), {6:n0} point(s), {7:n1} ms  [{8}]",
         names.Length, begin, end == DateTime.MinValue ? begin : end, count, stat.Level, stat.Rows, points, ms, string.Join(", ", names));
+    }
+
+    /// <summary>Arch.Query(topics, begin, count, end): преобразует аргументы скрипта и запускает AQuery через Task.</summary>
+    private Task<JSL.Array> AQueryJS(JSC.JSValue topicsJS, JSC.JSValue beginJS, int count, JSC.JSValue endJS) {
+      var query = _aQuery;
+      if(query == null) {
+        throw new InvalidOperationException("Arch.Query - Archivist is stopped");
+      }
+      if(topicsJS == null || !topicsJS.Defined) {
+        throw new ArgumentException("Arch.Query(topics, begin, count, end) - topics is required");
+      }
+      string[] topics;
+      if(topicsJS.Is<string>()) {
+        topics = new string[1];
+        topics[0] = topicsJS.AsString(null);
+      } else {
+        topics = topicsJS.Select(kv => kv.Value.AsString(null)).ToArray();
+        if(topics.Any(z => string.IsNullOrEmpty(z))) {
+          throw new ArgumentException("Arch.Query(topics, begin, count, end) - every topic must be a non-empty string");
+        }
+      }
+      if(!(beginJS != null && beginJS.Value is JSL.Date beginDate)) {
+        throw new ArgumentException("Arch.Query(topics, begin, count, end) - begin must be a Date");
+      }
+      DateTime begin = beginDate.ToDateTime();
+      DateTime end = (endJS != null && endJS.Is(JSC.JSValueType.Date)) ? (endJS.Value as JSL.Date).ToDateTime() : DateTime.MinValue;
+      return Task.Run(() => query(topics, begin, count, end));
     }
     #endregion AQuery
   }

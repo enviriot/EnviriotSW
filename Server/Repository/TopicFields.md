@@ -90,13 +90,13 @@ Manifest сохраняется независимо от режима сохр�
 
 | Поле | Формат и смысл | Чтение и отсутствие |
 |---|---|---|
-| `editor` | Строковое имя редактора, например `Boolean`, `Integer`, `String`, `Enum`, `JS`. | Для топика WebUI сначала читает собственное поле, затем поле типа, затем выбирает по форме State. Пустая строка не задаёт явного редактора. Для вложенного поля используется его схема. |
+| `editor` | Строковое имя редактора, например `Boolean`, `Integer`, `String`, `Enum`, `JS`, или имя [пресета](#пресеты-редакторов). | Для топика WebUI сначала читает собственное поле, затем поле типа, затем выбирает по форме State. Пустая строка не задаёт явного редактора. Для вложенного поля используется его схема. |
 | `icon` | Семантическое имя, например `Boolean`, допустимый путь к изображению или `data:image/…;base64,…`. | У топика сначала используется собственная разрешимая иконка, затем иконка типа, затем выбор по редактору/значению. У пункта меню и поля схемы иконка читается из их описания. Неизвестное имя не создаёт изображение. |
 | `hint` | Строка подсказки в описании пункта меню или поля. | При отсутствии явная подсказка не задаётся. Не является вычислительным параметром и не гарантирует показ во всех представлениях. |
-| `enum` | Строка с именем под `/$YS/TYPES/Enum` либо абсолютным путём к источнику перечисления. | Для редактора `Enum`: сначала собственное поле топика, затем поле типа; у вложенного поля — поле его схемы. Пустое значение не задаёт источник. Формат State источника — [ниже](#state-источника-перечисления). |
-| `Children` | Объект «ключ → шаблон ребёнка» или строковый путь к каталогу шаблонов для общего Add. | Описывает возможные дочерние топики, но не создаёт их. Выбор собственного/типового каталога и запасного Core — механизм [WebUI](../../plugins/WebUI/WebUI.md#контекстное-меню-add-и-action). Logram для схемы пинов использует только объектную форму. |
+| `enum` | Строка с именем под `/$YS/TYPES/Enum` либо абсолютным путём к источнику перечисления. | Для редакторов `Enum` и `Status`: сначала собственное поле топика, затем поле типа, затем поле пресета; у вложенного поля — поле его схемы, затем пресета. Пустое значение не задаёт источник. Формат State источника — [ниже](#state-источника-перечисления). |
+| `Children` | Объект «ключ → шаблон ребёнка» или строковый путь к каталогу шаблонов для общего Add. | Описывает возможные дочерние топики, но не создаёт их. Запись объекта может описывать и уже существующего ребёнка — [`multiline`](#общие-поля-state). Выбор собственного/типового каталога и запасного Core — механизм [WebUI](../../plugins/WebUI/WebUI.md#контекстное-меню-add-и-action). Logram для схемы пинов использует только объектную форму. |
 | `Fields` | Объект «имя поля State → описание поля». | Схема редактирования состояния. Отсутствие не запрещает произвольное State и не создаёт значений. |
-| `mi` | Объект «имя пункта/поля Manifest → описание поля». | Схема редактирования манифеста. Дополняется общим каталогом `/$YS/TYPES/Ext/Manifest`; это не Manifest самого описания. |
+| `mi` | Объект «имя пункта/поля Manifest → описание поля». | Схема редактирования манифеста. Дополняется [общей схемой](#общая-схема-манифеста) `/$YS/TYPES/Ext/Manifest`; это не Manifest самого описания. |
 | `Action` | Массив или объект записей [действий](#описание-действий). | Объявляет доступные операции. Отсутствие собственного поля не отменяет объявления из типа. Не регистрирует обработчики RPC. |
 
 `Fields` и `mi` поддерживают вложенность через одноимённый каталог внутри
@@ -109,6 +109,42 @@ Manifest сохраняется независимо от режима сохр�
 [EnumHelper.Resolve](../../plugins/WebUI/Helpers/EnumHelper.cs),
 [SchemaOverlay.ForState, ForManifest](../../plugins/WebUI/Trees/SchemaOverlay.cs),
 [MenuBuilder.ResolveAddActions, ResolveActionDescriptor](../../plugins/WebUI/Helpers/MenuBuilder.cs).
+
+### Пресеты редакторов
+
+`/$YS/TYPES/Editor/<имя>` — именованный редактор: базовый редактор клиента с параметрами.
+Так плагин описывает вид своего состояния данными, без собственного клиентского редактора.
+Имя пресета пишется в поле `editor` топика, типа или схемы как обычное имя редактора.
+
+| Поле State пресета | Смысл |
+|---|---|
+| `editor` | Базовый редактор клиента, например `Status`. Без него или с именем самого пресета пресет не применяется. |
+| `enum` | Источник вариантов, если у топика, типа или схемы поля нет своего. |
+| прочие | Параметры базового редактора; клиент получает их в строке как `editorArgs`. |
+
+Пресет одноуровневый: имя базового редактора пресетом не разворачивается. Иконка
+строки по-прежнему выбирается по исходному имени.
+
+Редактор `Status` показывает значок с цветом `BG` и подпись `text` варианта
+[источника](#state-источника-перечисления), найденного по значению State, и заметку рядом.
+Значение вне источника показывается как `unknown`. Параметры: `valueField` — поле
+объектного значения, по которому ищется вариант (число или строка ищутся сами),
+`noteField` — поле со строкой заметки.
+
+| Пресет | Описание | Объявляет |
+|---|---|---|
+| `MsStatus` | `{"editor":"Status","enum":"MsStatus","valueField":"st","noteField":"via"}`, варианты `Enum/MsStatus`: `0` offline, `1` online, `2` sleep | MQTT_SN, [LPLC.xst](../../plugins/MQTT_SN/LPLC/LPLC.xst) |
+| `DevicePLC` | `{"editor":"Status","enum":"PlcStatus"}`, варианты `Enum/PlcStatus`: `1` run, `2` stop; `0` — unknown | MQTT_SN, [LPLC.xst](../../plugins/MQTT_SN/LPLC/LPLC.xst) |
+
+В виде `value` редактор `Status` показывает за заметкой кнопки [действий](#описание-действий) топика с полем `button`.
+
+Реализация: [EditorPreset.Of](../../plugins/WebUI/Helpers/EditorPreset.cs),
+[RowProjector.BuildTopicRow](../../plugins/WebUI/Helpers/RowProjector.cs),
+[StateTreeController.BuildRow](../../plugins/WebUI/Views/InspectorState/StateTreeController.cs),
+[ManifestTreeController.BuildRow](../../plugins/WebUI/Views/InspectorManifest/ManifestTreeController.cs),
+[status-editor.js](../../Output/www/ide/editors/status-editor.js),
+[value-format.js resolveStatus](../../Output/www/ide/services/value-format.js).
+Проверки: [EditorPresetTests](../../Tests/WebUI/EditorPresetTests.cs), [StatusFormatTests.mjs](../../Tests/WebUI/StatusFormatTests.mjs).
 
 ## Расширения Manifest
 
@@ -129,7 +165,7 @@ Manifest сохраняется независимо от режима сохр�
 Реализация: [ArchivistPl.SubFunc](../../plugins/Archivist/ArchivistPl.cs),
 [ArchStore.RefreshKeep](../../plugins/Archivist/ArchStore.cs),
 [ArchRetention.IsOrphan](../../plugins/Archivist/ArchRetention.cs).
-Каталожные значения: `Ext/Manifest.mi.Arch` в [base.xst](base.xst).
+Каталожные значения: раздел `Arch` [общей схемы](#общая-схема-манифеста) объявляет `ArchivistPl.Start`.
 
 ### MQTT
 
@@ -167,10 +203,12 @@ Manifest сохраняется независимо от режима сохр�
 | `MQTT-SN.AvailablePins` устройства | Отчёт `0xFFD8`: пять байт, GPIO n — бит n%8 байта n/8. В Manifest хранится ByteArray. | Записывается устройством; неверная длина не заменяет последний корректный отчёт. Отсутствующая маска не добавляет ограничений к типу, нулевая не разрешает ни одного GPIO. |
 | `MQTT-SN.AvailableUarts` устройства | Отчёт `0xFFD9`: один байт, UART n — бит n. В Manifest хранится число 0…255. | Отсутствие этой маски обрабатывается независимо от AvailablePins. Это доступность для PLC, не список портов, ещё не занятых блоками. |
 
-Отчёты доступности сохраняются как поля Manifest, не как M-переменные.
-WebUI запрещает их правку/удаление, включая замену родительского объекта;
-плагин не отправляет их обратно. Установка `mi.MQTT-SN.mi.AvailablePins.attr = 2`
-описывает read-only поле редактора, а не атрибут отдельного топика.
+Отчёты доступности сохраняются как поля Manifest, не как M-переменные;
+плагин не отправляет их обратно. Раздел `MQTT-SN` [общей схемы манифеста](#общая-схема-манифеста)
+описывает `model`, `AvailablePins`, `AvailableUarts` и `SupressInputs` с `attr` 3: Inspector
+показывает их только для чтения и не предлагает удалить. Это защита от случайного
+изменения, а не ограничение доступа. Описания в собственном `mi` устройства, которые
+записывали прежние версии, остаются и в наложении схем перекрывают общую схему.
 Отчёты не доказывают поддержку конкретной версии ABI или PrintF.
 
 Другие предопределённые поля устройства:
@@ -190,9 +228,8 @@ WebUI запрещает их правку/удаление, включая за
 не становятся командами. Служебные `.RTC_EXCH` и `.Log.*` обрабатываются как
 сообщения расширений, а `_RSSI` — как отдельный топик, не поле Manifest.
 
-Реализация: [MQTT_SNPl.MqsDevSub](../../plugins/MQTT_SN/MQTT_SNPl.cs),
-[MsDevice.GetTopicInfo, UpdateConverters, SetValue, Serialize, OwnerChanged, PredefinedTopics](../../plugins/MQTT_SN/MsDevice.cs),
-[PlcReportFields.RejectWrite](../../plugins/WebUI/Trees/PlcReportFields.cs).
+Реализация: [MQTT_SNPl.MqsDevSub, DeclareManifestSchema](../../plugins/MQTT_SN/MQTT_SNPl.cs),
+[MsDevice.GetTopicInfo, UpdateConverters, SetValue, Serialize, OwnerChanged, PredefinedTopics](../../plugins/MQTT_SN/MsDevice.cs).
 Механизм и границы подтверждений — [обмен значениями](../../plugins/MQTT_SN/MQTT_SN.md#топики-и-обмен-значениями).
 
 ### LogramPLC
@@ -311,6 +348,7 @@ Repository не объединяет Manifest экземпляра со State е
 | `namePrefix` | Строковый префикс автоматического имени, используемый специализированными создателями. | Обычный Add не читает. Для блока Logram отсутствие даёт `U`; каталожные блоки обычно задают `A`. Не имя класса и не путь типа. |
 | `menu` | Строковый путь подменю, части разделяются `/`. | Без поля отдельное подменю не задаётся; путь папки каталога может добавляться независимо. |
 | `rc` | Строка заявок на логические ресурсы внутри набора детей одного родителя: `X1` — исключительная, `S40` — совместная; несколько заявок через запятую. | Пустая/отсутствующая строка не заявляет ресурс. Не адрес устройства, не номер пина и не глобальная блокировка Repository. |
+| `multiline` | Boolean в записи `Children.<имя>` родителя (собственный манифест, затем State типа): строка ребёнка в панели Children Inspector получает многострочный растущий редактор, как в панели State. | По умолчанию `false`. Запись только с ним — не шаблон Add (нет `default` и `manifest`), а описание существующего ребёнка: так `Ext/DevicePLC` отмечает `src`. Дерево Workspace его не читает. |
 
 Общий Add распознаёт шаблон по определённому `default` **или** `manifest`.
 Для меню добавления поля Inspector нужен `default`; оно добавляет значение
@@ -318,8 +356,9 @@ Repository не объединяет Manifest экземпляра со State е
 Правила имени, ресурсов и создания остаются у
 [WebUI](../../plugins/WebUI/WebUI.md#создание-топика-по-описанию).
 
-Реализация: [MenuBuilder.IsAddAction, BuildAddItem, ResourceBusy](../../plugins/WebUI/Helpers/MenuBuilder.cs),
+Реализация: [MenuBuilder.IsAddAction, BuildAddItem, ResourceBusy, ChildEntry](../../plugins/WebUI/Helpers/MenuBuilder.cs),
 [TopicRpcDispatcher.ExecuteAdd](../../plugins/WebUI/Helpers/TopicRpcDispatcher.cs),
+[InspectorChildrenViewProvider.ResolveEditorView](../../plugins/WebUI/Views/InspectorChildren/InspectorChildrenViewProvider.cs),
 [LogramViewProvider.ExecuteAddBlock](../../plugins/WebUI/Views/Logram/LogramViewProvider.cs).
 
 ## Схемы полей State и Manifest
@@ -333,10 +372,11 @@ Repository не объединяет Manifest экземпляра со State е
 | Поле записи схемы | Назначение в этом контексте |
 |---|---|
 | `default` | Значение, которое Add скопирует в State/Manifest. Отсутствие не создаёт пункт Add и не задаёт обязательное значение существующего поля. |
-| `attr` | Числовые флаги редактора: бит `1` запрещает удаление поля, бит `2` отмечает его только для чтения. При отсутствии используется `0`. Это не атрибуты отдельного топика и не включение сохранения в DB. |
+| `attr` | Числовые флаги редактора: бит `1` запрещает удаление поля, бит `2` отмечает его только для чтения. При отсутствии используется `0`. Это защита интерфейса от случайного изменения, а не ограничение доступа; не атрибуты отдельного топика и не включение сохранения в DB. |
 | `editor`, `icon`, `hint`, `enum` | [Метаданные](#поля-описания-и-представления) именно этого поля, а не его родителя. |
 | `willful` | [Правило имени](#общие-поля-state) при добавлении поля. |
 | `path` | Только для `mi`: строковый путь поля относительно текущего узла вместо ключа пункта. Например, пункт `DashboardRO` пишет `dashboard.netRO`. Пустые сегменты и `#` непригодны; при неправильном пути используется ключ. |
+| `identity` | Только в [общей схеме манифеста](#общая-схема-манифеста): Boolean, поле опознаёт шаблон `Children`, из которого создан топик. Используется [учётом `rc`](../../plugins/WebUI/WebUI.md#создание-топика-по-описанию). |
 | `Fields`, `mi` | Каталог вложенных полей соответствующей схемы; объект, не список реальных детей Topic. |
 
 `Fields.type` — описание пользовательского поля с именем `type`, а не новая
@@ -350,6 +390,34 @@ Repository не объединяет Manifest экземпляра со State е
 [StateRpcDispatcher.ExecuteAdd](../../plugins/WebUI/Views/InspectorState/StateRpcDispatcher.cs),
 [ManifestRpcDispatcher.ExecuteAdd](../../plugins/WebUI/Views/InspectorManifest/ManifestRpcDispatcher.cs).
 
+### Общая схема манифеста
+
+`/$YS/TYPES/Ext/Manifest` (`Repo.MANIFEST_SCHEMA`) — State вида `{"mi": {...}}`, общий для всех манифестов.
+Топик не хранится в базе (атрибуты `Required | Readonly | Internal`, без `DB`) и
+собирается заново при каждом запуске: атрибуты и разделы полей ядра ставит `Repo.Start`,
+каждый плагин в `Start` сливает в State свой раздел через `Topic.PopulateState`,
+отключённый плагин свои поля не описывает.
+
+| Раздел | Объявляет |
+|---|---|
+| `attr`, `editor`, `type` | Repository |
+| `DashboardRO`, `DashboardRW` | WebUI |
+| `Arch` | Archivist |
+| `MQTT` | MQTT |
+| `MQTT-SN` | MQTT_SN; у `tag` — `identity` |
+
+Слияние выполняется на тике, поэтому разделы, объявленные до тика, не затирают
+друг друга. Атрибуты ставятся в `Start`, а не в `Init`: команды применяются на первом
+тике после запуска всех плагинов, то есть поверх манифеста, который PersistentStorage
+загрузил из базы. У баз прежних версий, где топик хранился с `DB`, атрибут снимается,
+а сохранённое состояние удаляет PersistentStorage. В первый запуск после обновления
+в State ещё остаются загруженные из базы разделы, которые никто не объявил;
+со следующего запуска их нет.
+
+Реализация: [Repo.Start, DeclareManifestSchema](Repo.cs);
+`Start` плагинов [WebUI](../../plugins/WebUI/WebUiPl.cs), [Archivist](../../plugins/Archivist/ArchivistPl.cs),
+[MQTT](../../plugins/MQTT/MQTTPl.cs), [MQTT_SN](../../plugins/MQTT_SN/MQTT_SNPl.cs).
+
 ## Описание действий
 
 Записи `Action` объявляются в Manifest топика или State его типа.
@@ -361,14 +429,23 @@ Repository не объединяет Manifest экземпляра со State е
 | `name` | Строковое имя обработчика RPC. При отсутствии/пустой строке используется ключ записи; для массива это индекс, поэтому обычно нужно явно задавать имя. |
 | `text` | Строковая подпись пункта; при отсутствии/пустой строке используется имя действия. |
 | `icon`, `hint` | [Оформление](#поля-описания-и-представления) пункта, не аргументы RPC. |
+| `button` | Строка — имя группы: действие показывается ещё и кнопкой в редакторе `Status` топика (вид `value`, корень Inspector State) и на холсте LPLC. Кнопки идут в порядке объявления, на холсте — иконками столбцами по группам. Без поля кнопки нет. |
+| `pressed` | Объект — когда кнопка показана нажатой: `{"state":<путь в State>,"is":<значение>}` (`""` — само State) или `{"manifest":<путь поля>,"is":<значение>}`; значения сравниваются по JSON. `color` — цвет нажатой кнопки; без него — `BG` варианта `enum` строки с ключом `is`. Нажатость показывает только холст LPLC, кнопки Inspector её не показывают. Нажатая кнопка не блокируется. |
+| `onOpen` | `true` — действие вызывается сервером при открытии документа топика. Сейчас его читает только документ LPLC; ошибка уходит в журнал. |
 
 Например, MQTT добавляет запись с `name: "MQTT.Reconnect"` и
-`text: "Reconnect MQTT connection"`. Объявление само по себе не создаёт
+`text: "Reconnect MQTT connection"`, а тип `Ext/LogramPLC` объявляет Build кнопкой группы `Program`,
+нажатой при `LPLC.modified` = `true` и вызываемой при открытии документа:
+`{"name":"MQTT_SN.PLC.Build","button":"Program","pressed":{"manifest":"LPLC.modified","is":true,"color":"#8080ff"},"onOpen":true}`.
+Объявление само по себе не создаёт
 обработчик: регистрация и выполнение — [механизм RPC](../../plugins/WebUI/WebUI.md#действие-и-отложенный-ответ).
 Собственные записи имеют приоритет при совпадении имени с записью типа.
 `willful` общего Add не является параметром вызова действия.
 
-Реализация: [MenuBuilder.AddActionDescriptorsFromValue, AddActionItemsFromValue](../../plugins/WebUI/Helpers/MenuBuilder.cs),
+Реализация: [MenuBuilder.ResolveActions](../../plugins/WebUI/Helpers/MenuBuilder.cs),
+[ActionButtons.Of](../../plugins/WebUI/Helpers/ActionButtons.cs),
+[LplcViewProvider.Open](../../plugins/WebUI/Views/Lplc/LplcViewProvider.cs),
+[action-buttons.js](../../Output/www/ide/editors/action-buttons.js),
 [MqSite](../../plugins/MQTT/MqSite.cs).
 
 ## State источника перечисления
@@ -444,6 +521,7 @@ Repository не объединяет Manifest экземпляра со State е
 | `manifest.attr` | [Битовая маска топика](#атрибуты-топика). Наличие `Required` используется WebUI для создания обязательного ребёнка, даже если у него нет визуального пина. |
 | `ddr` | Целое число: знак задаёт направление, модуль — строку пина на своей стороне блока. Это не слой выполнения и не приоритет вычисления. |
 | `rc` | [Заявка на ресурс](#общие-поля-state), независимая от направления и строки пина. |
+| `cdr`, `label`, `format` | Только у ребёнка без `ddr`: делают его [параметром блока](#параметры-блока) — строкой на диаграмме. Исполнитель их не читает. |
 
 **Направление и положение.** `ddr < 0` — вход слева, `ddr > 0` — выход
 справа. `-1` и `1` означают первые строки своих сторон, `-2` и `2` — вторые.
@@ -459,7 +537,7 @@ Repository не объединяет Manifest экземпляра со State е
 
 Исполнитель считает выходом собственного прямого ребёнка с положительным
 `ddr`; остальные подключаемые дети и внешние топики — входные зависимости.
-Редактор показывает только описанные пины с ненулевым `ddr`.
+Редактор показывает описанные пины с ненулевым `ddr` и строки параметров с `cdr`.
 Поле `Children` само не создаёт топики: они появляются при восстановлении,
 создании через WebUI или записи скрипта через `SetState`. Добавление записи
 в описание не создаёт ребёнка у всех существующих экземпляров.
@@ -467,6 +545,34 @@ Repository не объединяет Manifest экземпляра со State е
 Реализация: [LoBlock.GetPin](../../plugins/Logram/LoBlock.cs),
 [LogramGraphController.BuildLayout, TryGetDdr](../../plugins/WebUI/Views/Logram/LogramGraphController.cs),
 [LogramViewProvider.CreateRequiredChildren](../../plugins/WebUI/Views/Logram/LogramViewProvider.cs).
+
+### Параметры блока
+
+Параметр — ребёнок без `ddr`, запись которого задаёт `cdr`. На диаграмме он
+показывается строкой «метка — значение» над пинами, в том же формате, что
+[аргументы конструктора LogramPLC](#схемы-конструкторов-logramplc). Это
+только представление: параметр остаётся обычным дочерним топиком, который
+блок читает через `GetState`. В каталоге параметры есть у Timer/Delay,
+Impulse, Oscillator и AlarmClock.
+
+| Поле записи | Правило |
+|---|---|
+| `cdr` | Целое 0…255: позиция строки, 0 скрывает. Положительные позиции уникальны. Неявных позиций нет — ребёнок без `cdr` строкой не становится (например, Func.src). |
+| `label`, `format` | Строки до 256 символов; label по умолчанию — имя. format — composite-формат C# по правилам LogramPLC, применяется к числу и Boolean; неподдерживаемый формат отмечается ошибкой строки, значение показывается как есть. |
+| `manifest.editor`, `default` | Задают вид значения: `editor: "Time"` — время суток, иначе тип `default` (число, Boolean, строка). Без них вид берётся из текущего State. |
+
+Время показывается и вводится как `H:mm[:ss[.fff]]` по местным часам сервера,
+по которым блок ставит будильник; дата сохраняется от прежнего значения.
+Значение нельзя править, если его вид неизвестен, у топика атрибут `Readonly`
+или непустой `Logram.bind`. Отсутствующий топик показывается как `<unset>`;
+запись создаёт его по шаблону `Children.<имя>`. Ошибки разметки — неверный
+`cdr`, `cdr` у пина, повтор позиции, неверные label/format — показываются
+на блоке (`configurationError`), а сама запись строкой не становится.
+
+Реализация: [LogramParameters](../../plugins/WebUI/Views/Logram/LogramParameters.cs),
+[LogramGraphController.AddParameterRows](../../plugins/WebUI/Views/Logram/LogramGraphController.cs),
+[LogramViewProvider.ExecuteSetParameter](../../plugins/WebUI/Views/Logram/LogramViewProvider.cs).
+Когда блоки применяют новые значения — в [Logram](../../plugins/Logram/Logram.md#параметры-блока).
 
 ### Пример State описания NOT
 
@@ -618,10 +724,11 @@ Repository не объединяет Manifest экземпляра со State е
 | Атрибуты и начальный Manifest | [TopicTreeTests.Fill_ForcesANumericAttrIntoAManifestWithoutOne](../../Tests/Repository/TopicTreeTests.cs), [TopicStateFieldTests.SetAttribute_DbAndConfigAreMutuallyExclusive](../../Tests/Repository/TopicStateFieldTests.cs). |
 | Флаги MQTT | [MqSiteTests.NonBooleanFlags_AreResetToDefaultsWhileRunning, WholeMqttField_AppliesAllFlagsTogether](../../Tests/MQTT/MqSiteTests.cs), остальные сценарии — в [MQTT](../../plugins/MQTT/MQTT.md#проверки-и-пробелы). |
 | Trace Logram | [LogramTraceTests](../../Tests/WebUI/LogramTraceTests.cs) проверяет представление, не вычислительный граф. |
+| Параметры блоков Logram | [LogramParameterTests](../../Tests/WebUI/LogramParameterTests.cs): разметка cdr каталога Timer, строки и сдвиг пинов, меню, разбор и запись `set-param`, ошибки разметки. Применение значения блоком не проверяется. |
 | Поля архива и исполнения Logram | Прямых тестов этих механизмов нет; пробелы описаны у [Archivist](../../plugins/Archivist/Archivist.md#проверки-и-пробелы) и [Logram](../../plugins/Logram/Logram.md#проверки-и-пробелы). |
 | Dashboard | [DashboardSessionMoveTests](../../Tests/WebUI/DashboardSessionMoveTests.cs) проверяет доставку при перемещении и ограничении доступа, не весь синтаксис сетевых правил. |
 | Типы, схемы и перечисления | Каталог и потребители являются основаниями описания; отдельного полного набора проверок формата нет. Каталожный пример не заменяет тест. |
-| Отчёты MQTT-SN | [NodeAvailabilityTests.ReportsAreAcknowledgedUnsignedReadOnlyAndNeverEchoed](../../Tests/MQTT_SN/NodeAvailabilityTests.cs): длина, беззнаковые значения, сохранение корректного отчёта и запрет обратного обмена/правки. Это не тест всех предопределённых полей. |
+| Отчёты MQTT-SN | [NodeAvailabilityTests.ReportsAreAcknowledgedUnsignedAndNeverEchoed, Reports_AreReadOnlyInTheManifestPane](../../Tests/MQTT_SN/NodeAvailabilityTests.cs): длина, беззнаковые значения, сохранение корректного отчёта, запрет обратного обмена; строки отчётов в Inspector только для чтения и без Delete. Это не тест всех предопределённых полей. |
 | Кэш и статус LPLC | [LplcTreeTests.Result_IsNotSerialized, Result_SurvivesASiblingWriteOnly](../../Tests/MQTT_SN/LplcTreeTests.cs); [LplcStatusTests.BuildDoesNotChangeTheAcknowledgedBaseline](../../Tests/MQTT_SN/LplcStatusTests.cs). Последний вызывает MarkLoaded напрямую, не проверяя транспорт загрузки. |
 | Конструкторы | [ConstructorConfigurationTests.DisplayOrderIsIndependentAndListsKeepNumbers, MissingReferencesAndArgumentCyclesAreRejected, InvalidListsAndRowsAreDiagnostics](../../Tests/ConstructorConfigurationTests.cs): порядок, типы списков и отдельные ошибки схемы. Не полная проверка всех описаний каталога. |
 | Теги, преобразователи и поля TWI-драйверов | Полного набора прямых проверок нет; ограничения и диагностика сверены с потребителями. Поведение стороннего драйвера требует проверки его собственного описания и устройства. |

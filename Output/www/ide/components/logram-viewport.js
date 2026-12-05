@@ -1,8 +1,11 @@
 // Масштаб и сдвиг холста Logram и перевод экранных координат в координаты сцены.
 import { CELL, CANVAS_PAD } from './logram-scene.js';
 
-const MIN_SCALE = 0.5;
-const MAX_SCALE = 5;
+// Границы заданы размером клетки на экране, а не множителем: при смене CELL видимый диапазон
+// остаётся прежним - клетка от 9 до 90 px. Схема открывается 1:1, как после Reset view.
+const MIN_SCALE = 9 / CELL;
+const MAX_SCALE = 90 / CELL;
+const INITIAL_SCALE = 1;
 // Where the view comes to rest (#resetPan): the canvas's top-left corner sits this far in
 // from the panel's own corner. A pan offset and nothing more - the canvas itself carries no
 // margin, it is sized to its content.
@@ -15,7 +18,7 @@ const VIEW_MARGIN_CELLS = 3;
 export class LogramViewport {
   constructor(host) {
     this.host = host;
-    this.scale = 2.5;
+    this.scale = INITIAL_SCALE;
     this.#resetPan();
     host.addController(this);
   }

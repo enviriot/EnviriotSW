@@ -238,6 +238,16 @@ namespace X13.Repository {
     public void SetState(JSValue val, Topic prim = null) {
       _repo.DoCmd(new CmdState(this, val, prim));
     }
+    /// <summary>Сливает объект в State на тике, не заменяя остальные ключи.</summary>
+    /// <remarks>Слияние выполняется при применении команды, а не при вызове. Поэтому несколько вызывающих,
+    /// пишущих разные ключи в один тик, не затирают друг друга, как это сделали бы SetState поверх прочитанного
+    /// GetState: тот читает State, который до тика ещё не изменился. Правила слияния - <see cref="JsLib.Merge"/>.</remarks>
+    public void PopulateState(JSValue val, Topic prim = null) {
+      if (!JsLib.IsPlainObject(val)) {
+        throw new ArgumentException(this._path + ".PopulateState - value must be an object");
+      }
+      _repo.DoCmd(new CmdPopulate(this, new JSValue[] { val }, prim));
+    }
 
     public JSValue GetField(string fPath) {
       if (_manifest == null) {

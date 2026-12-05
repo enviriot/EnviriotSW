@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
+using NiL.JS.Core;
 
 namespace X13.Repository {
   /// <summary>Репозиторий: дерево топиков, очередь изменений и тик, который её разбирает.</summary>
@@ -13,6 +14,9 @@ namespace X13.Repository {
   [System.ComponentModel.Composition.ExportMetadata("priority", 1)]
   [System.ComponentModel.Composition.ExportMetadata("name", "Repository")]
   public class Repo : IPlugModul {
+    /// <summary>Общая схема полей манифеста: атрибуты и разделы ядра ставит Repo.Start, свои разделы mi
+    /// плагины сливают в State через PopulateState в своём Start.</summary>
+    public const string MANIFEST_SCHEMA = "/$YS/TYPES/Ext/Manifest";
     internal static string configPath;
     /// <summary>Количество списков фаз. Вычисляется автоматически, поэтому не может разойтись с Phase.</summary>
     private static readonly int PH_COUNT = Enum.GetValues(typeof(Phase)).Length;
@@ -78,7 +82,8 @@ namespace X13.Repository {
     /// получить уведомление. Запись манифеста объединяется с уже формируемым в этом тике пакетом
     /// для данного топика, но команда остаётся у каждого поля своя. Повторная запись в то же поле,
     /// как и запись состояния, заменяет предыдущую на её месте, поэтому датчик, обновляющийся чаще
-    /// тика, создаёт одно событие, а фаза сохраняет порядок первого изменения.</remarks>
+    /// тика, создаёт одно событие, а фаза сохраняет порядок первого изменения. Слияние состояния
+    /// (PopulateState) не заменяет предыдущую запись, а сводится с ней, см. CombineState.</remarks>
     private void Dispatch(Cmd c) {
       if (c is CmdSubscribe sub) {
         Snapshot(sub);
@@ -104,10 +109,10 @@ namespace X13.Repository {
         }
         return;
       }
-      if (c is CmdState) {
+      if (c is CmdState || c is CmdPopulate) {
         List<Cmd> phase = _phases[(int)Phase.State];
         if (_stateAt.TryGetValue(c.Target, out int at)) {
-          phase[at] = c;   // последняя запись заменяет первую на её позиции
+          phase[at] = CombineState(phase[at], c);   // результат занимает позицию первой записи
         } else {
           _stateAt[c.Target] = phase.Count;
           phase.Add(c);
@@ -115,6 +120,31 @@ namespace X13.Repository {
         return;
       }
       _phases[(int)c.Phase].Add(c);
+    }
+
+    /// <summary>Сводит две записи State одного топика за тик в одну, с автором последней.</summary>
+    /// <remarks>SetState перекрывает всё, что было до него. Слияние после SetState сливается с его значением
+    /// сразу. Слияния после слияния копятся и применяются по очереди на State, который будет на момент
+    /// применения: заранее свести их в один объект нельзя, null в объекте означает удаление ключа и при таком
+    /// сведении потерялся бы.</remarks>
+    private static Cmd CombineState(Cmd prev, Cmd next) {
+      CmdPopulate populate = next as CmdPopulate;
+      if (populate == null) {
+        return next;
+      }
+      CmdState set = prev as CmdState;
+      if (set != null) {
+        JSValue value = set.Value;
+        foreach (JSValue v in populate.Values) {
+          value = JsLib.Merge(value, v);
+        }
+        return new CmdState(next.Target, value, next.Author);
+      }
+      CmdPopulate earlier = (CmdPopulate)prev;
+      JSValue[] values = new JSValue[earlier.Values.Length + populate.Values.Length];
+      earlier.Values.CopyTo(values, 0);
+      populate.Values.CopyTo(values, earlier.Values.Length);
+      return new CmdPopulate(next.Target, values, next.Author);
     }
 
     /// <summary>Состояние для новой подписки: по одному событию на каждый доступный ей топик.</summary>
@@ -192,6 +222,26 @@ namespace X13.Repository {
 
     public void Start() {
       SubscribeAll(PublishSaveConfig);
+      DeclareManifestSchema();
+    }
+
+    /// <summary>Атрибуты общей схемы манифеста и разделы полей, которыми владеет Repository.</summary>
+    /// <remarks>Схема не сохраняется в базе (без DB) и собирается заново при каждом запуске. В Start, а не в Init:
+    /// тики Init применили бы атрибут до загрузки базы, а PersistentStorage затем заменил бы манифест сохранённым,
+    /// с DB. Поставленные здесь команды применяются на первом тике после запуска всех плагинов, то есть поверх
+    /// загруженного. У баз прежних версий DB снимается, и PersistentStorage удаляет сохранённое состояние.
+    /// Readonly защищает от правки в Inspector, которая всё равно пропала бы при следующем старте.</remarks>
+    private static void DeclareManifestSchema() {
+      const Topic.Attribute attr = Topic.Attribute.Required | Topic.Attribute.Readonly | Topic.Attribute.Internal;
+      Topic schema = Topic.root.Get(MANIFEST_SCHEMA, true);
+      if(!schema.CheckAttribute(attr | Topic.Attribute.Saved, attr)) {
+        // Значение целиком: SetAttribute лишь добавляет биты, а DB нужно снять.
+        schema.SetField("attr", new NiL.JS.BaseLibrary.Number((int)attr));
+      }
+      schema.PopulateState(JsLib.ParseJson(@"{""mi"":{"
+        + @"""attr"":{""editor"":""Attribute"",""attr"":1},"
+        + @"""editor"":{""default"":"""",""editor"":""Editor""},"
+        + @"""type"":{""default"":""""}}}"));
     }
 
     /// <summary>Применяет один пакет изменений и публикует полученные события.</summary>

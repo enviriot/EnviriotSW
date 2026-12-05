@@ -19,7 +19,9 @@ namespace X13.WebUI {
 
     internal ViewRowDto BuildTopicRow(Topic topic) {
       string editor = EditorHelper.Resolve(topic);
-      string resolvedEditor = string.IsNullOrWhiteSpace(editor) ? "Default" : editor;
+      EditorPreset preset = EditorPreset.Of(editor);
+      string resolvedEditor = string.IsNullOrWhiteSpace(preset.Editor) ? "Default" : preset.Editor;
+      string optionsKey = EnumHelper.Resolve(topic, preset.Editor) ?? preset.Enum;
       string vid = TopicVid(topic);
       JSC.JSValue state = topic.GetState();
       return new ViewRowDto() {
@@ -31,8 +33,9 @@ namespace X13.WebUI {
         Editor = resolvedEditor,
         Value = resolvedEditor == "Default" ? TopicDisplayValueFormatter.Format(state) : ToWebStateValue(state),
         Readonly = topic.CheckAttribute(Topic.Attribute.Readonly),
-        OptionsKey = EnumHelper.Resolve(topic, editor),
-        Options = EnumHelper.ResolveOptions(topic, editor),
+        OptionsKey = optionsKey,
+        Options = EnumHelper.ResolveOptionsForSource(optionsKey),
+        EditorArgs = preset.Args,
       };
     }
 

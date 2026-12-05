@@ -4,6 +4,7 @@ import './scalar-editors.js';
 import './attribute-editor.js';
 import './js-editor.js';
 import './display-editors.js';
+import './status-editor.js';
 import './enum-editor.js';
 import './editor-selector.js';
 import './connection-status-editor.js';
@@ -19,8 +20,7 @@ const EDITOR_TAGS = Object.freeze({
   ByteArray: 'x13-byte-array-editor',
   JS: 'x13-js-editor',
   Version: 'x13-version-editor',
-  MsStatus: 'x13-ms-status-editor',
-  DevicePLC: 'x13-device-plc-editor',
+  Status: 'x13-status-editor',
   Enum: 'x13-enum-editor',
   Editor: 'x13-editor-selector',
   ConnectionStatus: 'x13-connection-status-editor',

@@ -59,7 +59,7 @@ namespace X13.WebUI {
       SchemaOverlay schema = SchemaOverlay.ForState(_rootTopic).At(fieldPath);
       JSC.JSValue manifest = schema == null ? null : schema.Descriptor;
       JSC.JSValue value = ResolveValueAt(fieldPath);
-      items = new List<MenuItemDto>();
+      items = new List<MenuItemDto>() { MenuBuilder.CopyFieldPathItem(MenuBuilder.StatePath(_rootTopic.path, fieldPath)) };
 
       bool isReadonly = (manifest.AsInt("attr", 0) & 2) != 0;
       bool isValueObject = value.IsObject();
@@ -129,15 +129,16 @@ namespace X13.WebUI {
       // (RowProjector.BuildTopicRow) instead of the field-shaped ones below, which
       // only exist because nested field descriptors aren't Topics.
       string editor = isRoot ? EditorHelper.Resolve(_rootTopic) : JsonTreeRowHelpers.ResolveEditorName(manifest, value);
-      string resolvedEditor = JsonTreeRowHelpers.ResolvedEditorOrDefault(editor);
+      EditorPreset preset = EditorPreset.Of(editor);
+      string resolvedEditor = JsonTreeRowHelpers.ResolvedEditorOrDefault(preset.Editor);
 
       string optionsKey;
       JSC.JSValue options;
       if(isRoot) {
-        optionsKey = EnumHelper.Resolve(_rootTopic, editor);
-        options = EnumHelper.ResolveOptions(_rootTopic, editor);
-      } else if(resolvedEditor == "Enum") {
-        optionsKey = manifest.AsString("enum", null);
+        optionsKey = EnumHelper.Resolve(_rootTopic, preset.Editor) ?? preset.Enum;
+        options = EnumHelper.ResolveOptionsForSource(optionsKey);
+      } else if(EnumHelper.UsesEnum(resolvedEditor)) {
+        optionsKey = manifest.AsString("enum", null) ?? preset.Enum;
         options = EnumHelper.ResolveOptionsForSource(optionsKey);
       } else {
         optionsKey = null;
@@ -155,6 +156,8 @@ namespace X13.WebUI {
         Readonly = isRoot ? _rootTopic.CheckAttribute(Topic.Attribute.Readonly) : ((manifest.AsInt("attr", 0) & 2) != 0),
         OptionsKey = optionsKey,
         Options = options,
+        EditorArgs = preset.Args,
+        Buttons = isRoot ? ActionButtons.Of(_rootTopic, false) : null,
       };
     }
 

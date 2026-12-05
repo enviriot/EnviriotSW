@@ -283,8 +283,8 @@ export class X13AppShell extends LitElement {
   }
 
   // Mirrors #onEditorCommit for editors that need to trigger a req.rpc command against their own
-  // row instead of (or alongside) committing a value - e.g. the DevicePLC editor's inline
-  // Build/Run/Start/Stop buttons (view:'value' only).
+  // row instead of (or alongside) committing a value - e.g. the action buttons of the Status
+  // editor (view:'value' only, see action-buttons.js).
   #onEditorRpc(e) {
     const { vid, cmd } = e.detail || {};
     if(!vid || !cmd || !this.api) return;

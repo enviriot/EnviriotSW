@@ -312,7 +312,7 @@ namespace X13.WebUI {
     }
 
     /// <summary>Parses the archivist query arguments. Separated out so it can be tested.</summary>
-    /// <remarks>Validation follows JsExtLib.AQueryJS, which is the same query reached from
+    /// <remarks>Validation follows ArchivistPl.AQueryJS, which is the same query reached from
     /// script and has already been hardened: AsString(null) rather than As&lt;string&gt;(),
     /// because the latter coerces JSValue.Null into the four-character string "null" and sends
     /// it on as a topic path.</remarks>
@@ -748,16 +748,6 @@ namespace X13.WebUI {
     private static readonly System.Collections.Concurrent.ConcurrentQueue<WorkItem> _inbox
       = new System.Collections.Concurrent.ConcurrentQueue<WorkItem>();
 
-    /// <summary>Deepest the queue has been seen, and how many passes hit the item budget.</summary>
-    /// <remarks>The queue is unbounded, and adding a bound would mean choosing what to drop - a
-    /// row update, a resp.* a client is waiting on - which is a decision worth making from
-    /// evidence rather than in advance. This is the evidence: a depth that grows across a run
-    /// says work arrives faster than one 15 ms pass clears it. Reported once a minute and only
-    /// when it moved, so a healthy server says nothing.</remarks>
-    private static int _inboxPeak;
-    private static int _pumpSaturated;
-    private static DateTime _inboxReport = DateTime.MinValue;
-
     internal static void Post(string what, Action work) {
       if(work != null) _inbox.Enqueue(new WorkItem() { What = what, Run = work });
     }
@@ -772,9 +762,6 @@ namespace X13.WebUI {
     internal static void Pump() {
       WorkItem item;
       int budget = _inbox.Count;
-      if(budget > _inboxPeak) {
-        _inboxPeak = budget;
-      }
       while(budget-- > 0 && _inbox.TryDequeue(out item)) {
         // Per item, not per pass: one failed frame must not swallow the rest of the queue.
         // Program.cs:243 would also catch this, but only after abandoning everything still
@@ -786,33 +773,10 @@ namespace X13.WebUI {
           X13.Log.Error("WebUI pump: {0} failed - {1}", item.What ?? "<unlabelled>", ex.ToString());
         }
       }
-      // Anything still here was posted during the pass. A pass that ends with the queue no
-      // shorter than it started is the shape worth noticing, not the depth on its own.
-      if(_inbox.Count >= budget && budget > 0) {
-        _pumpSaturated++;
-      }
-      ReportQueueDepth();
       // After the queue rather than before it: an answer that arrived during this pass is
       // delivered by the work item that carries it, and only what is still outstanding after
       // that has any business being timed out.
       PendingRpc.Sweep();
-    }
-
-    private static void ReportQueueDepth() {
-      DateTime now = DateTime.Now;
-      if(now < _inboxReport) {
-        return;
-      }
-      bool first = _inboxReport == DateTime.MinValue;
-      _inboxReport = now.AddMinutes(1);
-      if(first || _inboxPeak <= 1) {
-        _inboxPeak = _inbox.Count;
-        _pumpSaturated = 0;
-        return;
-      }
-      Log.Debug("WebUI queue peak {0}, {1} saturated passes in the last minute", _inboxPeak, _pumpSaturated);
-      _inboxPeak = _inbox.Count;
-      _pumpSaturated = 0;
     }
 
     /// <summary>Transport for the dashboard protocol; DashboardSession holds the protocol.</summary>

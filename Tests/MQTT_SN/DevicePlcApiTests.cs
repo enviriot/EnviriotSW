@@ -29,6 +29,7 @@ namespace X13.Tests {
     [TestCase("ConfigPin(4, 11, 1000);", new byte[] { LDI_U2, 0xE8, 0x03, LDI_U1, 11, LDI_U1, 4, API, 31 }, TestName = "ConfigPin(pin, mode, option)")]
     [TestCase("TwiBusControl(1, 0x76);", new byte[] { LDI_U1, 0x76, LDI_1, API, 40 }, TestName = "TwiBusControl(bus, ctrl)")]
     [TestCase("TwiBusPutByte(1, 0xF4);", new byte[] { LDI_U1, 0xF4, LDI_1, API, 42 }, TestName = "TwiBusPutByte(bus, data)")]
+    [TestCase("StayAwake(500);", new byte[] { LDI_U2, 0xF4, 0x01, API, 11 }, TestName = "StayAwake(ms)")]
     public void VoidFunction_PushesArgumentsLastFirst(string call, byte[] expected) {
       // Второй такой же вызов вплотную за первым: будь у функции результат, между ними встал бы DROP.
       // Одного вызова мало - DROP перед RET убирает оптимизатор.
@@ -55,6 +56,7 @@ namespace X13.Tests {
     [TestCase("TwiBusStatus(1);", false, true)]
     [TestCase("TwiBusPutByte(1, 0xF4);", false, true)]
     [TestCase("TwiBusGetByte(1);", false, true)]
+    [TestCase("StayAwake(500);", false, true)]
     [TestCase("var t = new Int32(0);\nt = NowSeconds() + Today();", true, true)]
     [TestCase("TwiControl(0x76);\nUartPutByte(1, 0x55);", true, true)]
     public void Function_IsAvailableOnItsNode(string src, bool onX13, bool onEspNode) {
@@ -119,6 +121,7 @@ UartPutByte(2, result, Random()); TwiStatus(Random());
     [TestCase("Random", 8, "", true)]
     [TestCase("NowSeconds", 9, "", true)]
     [TestCase("Today", 10, "", true)]
+    [TestCase("StayAwake", 11, "I", false)]
     [TestCase("UartInit", 20, "II", false)]
     [TestCase("UartBytesToRead", 21, "I", true)]
     [TestCase("UartGetByte", 22, "I", true)]

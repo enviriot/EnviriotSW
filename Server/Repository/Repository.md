@@ -104,10 +104,12 @@ Repository не проверяет сетевые права, не исполн�
 **Задача.** Применить пакет отложенных изменений до его публикации,
 чтобы подписчик не наблюдал промежуточные стадии этого пакета.
 
-**Контракт.** `SetState` и `SetField` ставят команды, не меняя значение
+**Контракт.** `SetState`, `PopulateState` и `SetField` ставят команды, не меняя значение
 в месте вызова. Возврат из них означает постановку, а не применение.
 Пустой путь `SetField` отклоняется исключением; `TrySetField` в этом случае
-возвращает `false`. Обе формы не подтверждают будущую успешность обработки.
+возвращает `false`. `PopulateState` принимает только обычный объект и сливает его
+в State при применении по правилам [JsLib.Merge](../Server.md#значения-jsvalue).
+Формы не подтверждают будущую успешность обработки.
 
 Тик извлекает команды до опустошения очереди и раскладывает их по фазам,
 затем применяет все фазы, а только после этого публикует накопленные события
@@ -133,6 +135,11 @@ flowchart TB
 
 Несколько записей State одного топика объединяются: остаются последнее
 значение и автор, но место команды соответствует первой записи.
+`PopulateState` сводится с предыдущей записью, а не заменяет её: после `SetState`
+объект сливается с записанным значением, несколько слияний подряд копятся и
+применяются по очереди к State на момент применения. Поэтому вызывающие,
+пишущие разные ключи одного State в один тик, не затирают друг друга,
+как это сделали бы `SetState` поверх прочитанного `GetState`.
 Для Manifest ключ объединения — топик и точная строка пути поля.
 Записи формируют один новый Manifest, а каждый действительно изменившийся
 путь получает своё событие. Равенство проверяется через
@@ -157,8 +164,8 @@ flowchart TB
 тик также не обрабатывает команды. Размер очереди и время обработки пакета
 не ограничены, поэтому это не обещание предельной задержки.
 
-**Реализация.** [Repo.DoCmd, Dispatch, Tick](Repo.cs);
-[Phase, CmdState.Apply, CmdField.Apply](Cmd.cs); [TopicEvent](TopicEvent.cs).
+**Реализация.** [Repo.DoCmd, Dispatch, CombineState, Tick](Repo.cs);
+[Phase, CmdState.Apply, CmdPopulate.Apply, CmdField.Apply](Cmd.cs); [TopicEvent](TopicEvent.cs).
 
 **Проверки.** [RepoTickTests](../../Tests/Repository/RepoTickTests.cs):
 `Tick_AppliesEverythingBeforePublishingAnything`,
@@ -167,8 +174,9 @@ flowchart TB
 `Tick_AFailingCommandDoesNotLoseTheRest` и
 `Tick_FromInsideASubscriberDoesNothing`.
 [TopicStateFieldTests](../../Tests/Repository/TopicStateFieldTests.cs)
-проверяют отложенное применение и объединение полей,
-а [TopicEventTests.Author_OfAStateChangeIsTheOneWhoWrote](../../Tests/Repository/TopicEventTests.cs) —
+проверяют отложенное применение и объединение полей, а `PopulateState_*` —
+слияние, сведение нескольких слияний и порядок с `SetState` в одном тике;
+[TopicEventTests.Author_OfAStateChangeIsTheOneWhoWrote](../../Tests/Repository/TopicEventTests.cs) —
 перенос автора. Нагрузочный предел очереди и изоляция от произвольной
 конкурентной правки объектных значений этими тестами не проверяются.
 
@@ -260,7 +268,8 @@ Callback выполняется синхронно при публикации �
 Признак завершённой загрузки устанавливается только после всего `Init`.
 Загрузка базы PersistentStorage — отдельный этап его `Start`.
 
-`Repo.Start` подключает наблюдение за событиями конфигурации.
+`Repo.Start` подключает наблюдение за событиями конфигурации и ставит атрибуты
+[общей схемы манифеста](TopicFields.md#общая-схема-манифеста) с её разделами `attr`, `editor`, `type`.
 Автосохранение планируется по `StateChanged`, `FieldChanged` и `Removed`,
 если источник в момент обработки события имеет режим `Config`.
 Каждое подходящее событие переносит срок на пять секунд вперёд.
@@ -287,12 +296,14 @@ Callback выполняется синхронно при публикации �
 а успешный `Init` не означает, что импорт принял каждый JSON-атрибут
 без предупреждений. Экспорт DB-состояний этим механизмом не выполняется.
 
-**Реализация.** [Repo.Init, Start, PublishSaveConfig, Tick, Stop](Repo.cs);
+**Реализация.** [Repo.Init, Start, DeclareManifestSchema, PublishSaveConfig, Tick, Stop](Repo.cs);
 [Xst.Import, Export](Xst.cs).
 
 **Проверки.** [RepoTickTests.Start_DoesNotSaveBeforeTheDelay](../../Tests/Repository/RepoTickTests.cs)
 проверяет только отсутствие файла сразу после изменения Config-топика.
 Он не ждёт сохранения и не проверяет содержимое XST.
+[ManifestSchemaTests.Start_DropsDbFromTheSchemaLoadedAfterIt](../../Tests/Repository/ManifestSchemaTests.cs)
+проверяет атрибуты общей схемы поверх загруженной из базы.
 Успешная отложенная запись, повтор после отказа, отбор структурных событий
 и защита исходной конфигурации при неудачном `Init` отдельными тестами
 не проверены.

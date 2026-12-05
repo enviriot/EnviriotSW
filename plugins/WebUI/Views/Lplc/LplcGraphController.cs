@@ -337,7 +337,7 @@ namespace X13.WebUI {
           int offset = maxPosition + 1;
           foreach(var pin in layout.Pins) pin.Index += offset;
           layout.HeightCells = offset + Math.Max(inCount, outCount);
-          layout.WidthCells = Math.Max(layout.WidthCells, (width * 6 + 29) / 18);
+          layout.WidthCells = Math.Max(layout.WidthCells, (width * 6 + 9) / 18);
         }
         return layout;
       }
@@ -470,14 +470,19 @@ namespace X13.WebUI {
           }
         }
         else {
-          ResolveOneWire(layout.Vid, new LogramWireRouter.GridPoint(layout.X, layout.Y), layout.Topic.GetField(LplcModel.VarInputField), blocks, variables, blocked, pass);
+          // Вход переменной: связь схемы, а без неё - внешний источник Logram.bind. Провода к нему нет: non-local
+          // sourceVid клиент рисует прямоугольником (logram-document.js #renderPinDot), как в Logram.
+          JSC.JSValue link = layout.Topic.GetField(LplcModel.VarInputField);
+          Topic outside = LplcModel.IsConnected(link) ? null : LogramPaletteBuilder.BoundSource(layout.Topic);
+          if(outside != null) SendWire(layout.Vid, LplcModel.Vid(outside), null);
+          else ResolveOneWire(layout.Vid, new LogramWireRouter.GridPoint(layout.X, layout.Y), link, blocks, variables, blocked, pass);
         }
       }
     }
 
     // A link names its source by name, as the compiler reads it (LP_DiagramBinder.Connect):
     // "Block.out" - a block's output, "Var" - a variable. Local, and routed, when that source is drawn
-    // here; otherwise the vid it would have, non-local - the client greys the pin instead of a wire.
+    // here; otherwise the vid it would have, non-local - the client draws the pin as a grey rectangle instead of a wire.
     private void ResolveOneWire(string sinkVid, LogramWireRouter.GridPoint sinkCell, JSC.JSValue link,
       Dictionary<string, ElementLayout> blocks, Dictionary<string, ElementLayout> variables, HashSet<long> blocked, WireRoutingPass pass) {
       string sourceVid = string.Empty;
@@ -562,8 +567,9 @@ namespace X13.WebUI {
       dto["editor"] = LogramGraphController.EditorCanvas;
       JSC.JSValue state = _program.GetState();
       dto["value"] = state.Defined ? state : JSC.JSValue.Null;
-      JSC.JSValue modified = _program.GetField("LPLC.modified");
-      dto["plcModified"] = modified.ValueType == JSC.JSValueType.Boolean ? modified : JSC.JSValue.Null;
+      // Кнопки действий типа (Build/Run/Start/Stop) с нажатостью по State и LPLC.modified - см. ActionButtons.
+      JSC.JSValue buttons = ActionButtons.Of(_program, true);
+      if(buttons != null) dto["buttons"] = buttons;
       return dto;
     }
 

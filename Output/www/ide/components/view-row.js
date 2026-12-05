@@ -7,8 +7,8 @@ import { getView } from '../services/vid-helper.js';
 // scalar-editors.js/js-editor.js) instead of the compact single-line "row" view every
 // other tree (Workspace, Inspector's Children, Catalog) uses by default. A row can
 // also opt in individually via row.editorView (set server-side, e.g.
-// InspectorChildrenViewProvider gives a DevicePLC document's "src" child topic
-// "value" even though it's a Children row) - that always wins over the vid-based default.
+// InspectorChildrenViewProvider gives "value" to a child its parent describes as
+// "multiline" in Children, such as pa0/src) - that always wins over the vid-based default.
 const VALUE_VIEW_PREFIXES = new Set(['inspstate', 'inspmanifest']);
 
 function resolveEditorView(row) {

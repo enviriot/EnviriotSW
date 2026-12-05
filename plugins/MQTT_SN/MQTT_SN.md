@@ -141,7 +141,8 @@ UDP использует порт 1883. Последовательный тра�
 
 Внутренние состояния сессии подробнее внешнего State:
 Connected/AWake отображаются как `st: 1`, ASleep как `st: 2`, остальные — `st: 0`. Для доступного/спящего узла добавляется `via`.
-Отображение находится в [display-editors.js](../../Output/www/ide/editors/display-editors.js).
+Отображение задаёт [пресет редактора](../../Server/Repository/TopicFields.md#пресеты-редакторов) `MsStatus` из [LPLC.xst](LPLC/LPLC.xst):
+общий редактор `Status` с вариантами `Enum/MsStatus`, ключом `st` и заметкой `via`.
 
 Сам [MsDevice](MsDevice.cs) реализует `IMsGate`: доступный узел может пересылать инкапсулированные сообщения соседних устройств.
 
@@ -222,6 +223,9 @@ QoS2 обрабатывается как QoS1 с PUBACK, не как exactly-onc
 `Xn` требует исключительного владения, `Sn` допускает совместное владение с другими `Sn`.
 Индекс n относится к нумерации ресурсов описания, не обязательно к номеру GPIO.
 Ограничения `rc` обрабатывает [MenuBuilder](../WebUI/Helpers/MenuBuilder.cs); это не маска `AvailablePins` и не описание аргументов LPLC.
+Шаблон существующего ребёнка находится по `MQTT-SN.tag`: плагин в `Start` объявляет раздел `MQTT-SN`
+[общей схемы манифеста](../../Server/Repository/TopicFields.md#общая-схема-манифеста), где у `tag` стоит признак `identity`.
+Подробности — в [WebUI](../WebUI/WebUI.md#создание-топика-по-описанию).
 
 В State типа устройства LogramPLC вместо набора I/O-шаблонов присутствует `PLC.groups`:
 `pins` перечисляет допустимые GPIO, `modes` — режимы с `v`, `io`, `opt`, при необходимости `defaultPin`. 
@@ -256,7 +260,9 @@ QoS2 обрабатывается как QoS1 с PUBACK, не как exactly-onc
 Для устройств с самостоятельными I/O-объектами флаг `MQTT-SN.suppressed` у входов преобразуется в общую маску `MQTT-SN.SupressInputs`;
 написание этого имени является частью текущего контракта. К LogramPLC (`pa1`) этот механизм не относится.
 
-Отчёты `AvailablePins`/`AvailableUarts` обрабатываются отдельно: это read-only данные устройства, не команды и не меркеры.
+Отчёты `AvailablePins`/`AvailableUarts` обрабатываются отдельно: это данные устройства, не команды и не меркеры.
+Плагин описывает их и `SupressInputs` в разделе `MQTT-SN` [общей схемы манифеста](../../Server/Repository/TopicFields.md#общая-схема-манифеста)
+с `attr` 3, поэтому Inspector показывает их только для чтения и не предлагает удалить.
 Формат, сохранение последнего корректного отчёта и ограничения компилятора описаны в [DPLC](DPLC/DPLC.md#отчёты-доступности-ресурсов).
 
 **Границы и диагностика.** PUBACK может предшествовать преобразованию и постановке State в очередь. 
@@ -266,7 +272,8 @@ QoS2 обрабатывается как QoS1 с PUBACK, не как exactly-onc
 
 **Реализация.** `MsDevice.ProcessInPacket`, `SetValue`, `PublishTopic`, `Serialize`, `OwnerChanged`; 
 применение — [очередь Repository](../../Server/Repository/Repository.md#очередь-изменений-и-тик-repository).
-**Проверки.** `NodeAvailabilityTests.ReportsAreAcknowledgedUnsignedReadOnlyAndNeverEchoed` проверяет специальные отчёты, 
+**Проверки.** `NodeAvailabilityTests.ReportsAreAcknowledgedUnsignedAndNeverEchoed` проверяет специальные отчёты, 
+`Reports_AreReadOnlyInTheManifestPane` — их строки в Inspector,
 а `TopicStateFieldTests.SetState_IsAppliedOnTheTick` — отдельно очередь. Это не сквозной тест обычного PUBLISH.
 
 ### Путь значения устройства
@@ -354,7 +361,8 @@ this.TwiReq([0x40, 0x02, 0x00, 0x04]).then(this.RespT.bind(this), this.RespE.bin
 
 `DevicePLC.TargetOf` выбирает профиль компиляции по объекту управления:
 
-- DevicePLC (`pa0`) получает тип `Ext/DevicePLC` и дочерний `src` для текстовой программы;
+- DevicePLC (`pa0`) получает тип `Ext/DevicePLC` и дочерний `src` для текстовой программы; тип описывает его
+  в `Children` с `multiline`, и в панели Children Inspector у `src` многострочный редактор;
 - LogramPLC (`pa1`) получает `Ext/LogramPLC`, его программа читается из диаграммы,
   отдельного редактируемого `src` у программы нет.
 
@@ -390,7 +398,11 @@ Start/Stop отдельно управляют исполнением.
 | `MQTT_SN.PLC.Stop` | Остановка PLC. |
 
 Регистрация RPC не равна наличию команды UI. Общий [TopicRpcDispatcher](../WebUI/Helpers/TopicRpcDispatcher.cs) допускает действие через объявление `Action` топика/типа.
-Действия PLC заданы в [base.xst](../../Server/Repository/base.xst) и [LPLC.xst](LPLC/LPLC.xst); Refresh добавляется конфигурационным топикам шлюзов. 
+Действия PLC и типы `Ext/DevicePLC`, `Ext/LogramPLC` заданы в [LPLC.xst](LPLC/LPLC.xst); Refresh добавляется конфигурационным топикам шлюзов. 
+Те же записи `Action` описывают кнопки редактора: группы Program (Build, Run) и PLC (Start, Stop).
+На холсте LPLC нажатость Start/Stop следует за State, Build/Run — за `LPLC.modified`; в Inspector кнопки без нажатости. Build `pa1` помечен `onOpen`
+и вызывается сервером при открытии документа LPLC. Поля записи — [описание действий](../../Server/Repository/TopicFields.md#описание-действий).
+Состояние программы показывает пресет `DevicePLC` — `Status` с вариантами `Enum/PlcStatus`.
 SendDisconnect объявлен в типах внешнего [каталога устройств](https://enviriot.github.io/catalog/mqtt-sn/),
 например в State типа [A1S10](https://enviriot.github.io/catalog/mqtt-sn/Arduino/A1S10.xst).
 
@@ -428,7 +440,7 @@ WebUI не компилирует PLC в браузере: [LplcViewProvider](..
 | Правило | Проверка и граница |
 |---|---|
 | Общие настройки применяются и освобождаются | [MqttSnConfigTests.SettingsStayLiveUntilStopAndAreReappliedOnRestart](../../Tests/MQTT_SN/MqttSnConfigTests.cs); не жизненный цикл реального шлюза. |
-| Некорректный отчёт не заменяет корректный; нет обратного эха | [NodeAvailabilityTests.ReportsAreAcknowledgedUnsignedReadOnlyAndNeverEchoed](../../Tests/MQTT_SN/NodeAvailabilityTests.cs); специальные отчёты, не весь PUBLISH. |
+| Некорректный отчёт не заменяет корректный; нет обратного эха | [NodeAvailabilityTests.ReportsAreAcknowledgedUnsignedAndNeverEchoed](../../Tests/MQTT_SN/NodeAvailabilityTests.cs); специальные отчёты, не весь PUBLISH. |
 | State применяется на тике | [TopicStateFieldTests.SetState_IsAppliedOnTheTick](../../Tests/Repository/TopicStateFieldTests.cs); отдельная гарантия Repository, не MQTT-SN-транзакция. |
 | Диагностика не теряет контекст исходника | [PlcDiagnosticsTests.DiagramDiagnosticsIdentifyBlockAndOriginalLine](../../Tests/MQTT_SN/PlcDiagnosticsTests.cs); не диагностика всех отказов прошивки. |
 | Кадрирование, сессия/сон, обычные convIn/convOut, ServerTWI, загрузка по ответам устройства | Полного прямого покрытия нет; сценарии сверяются с кодом, аппаратные испытания — отдельная проверка. |

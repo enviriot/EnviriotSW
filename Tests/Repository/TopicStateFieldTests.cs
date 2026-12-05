@@ -87,6 +87,74 @@ namespace X13.Tests {
       Assert.That(KindsOf(t), Is.Empty);
     }
 
+    /// <summary>Объекты сливаются по ключам, массивы и прочие значения заменяются, null удаляет ключ,
+    /// пустой объект в новом ключе остаётся объектом.</summary>
+    [Test]
+    public void PopulateState_MergesObjectsAndReplacesTheRest() {
+      Topic t = root.Get("/a");
+      t.SetState(Json("{'o':{'x':1,'y':2},'arr':[1,2],'n':1,'gone':true}"));
+      Tick();
+      t.PopulateState(Json("{'o':{'y':3,'z':4},'arr':[5],'gone':null,'add':'s','e':{}}"));
+      Assert.That(JsLib.Stringify(t.GetState()), Does.Contain("\"gone\""), "до тика State не меняется");
+      Tick();
+      Assert.That(JsLib.Stringify(t.GetState()), Is.EqualTo("{\"o\":{\"x\":1,\"y\":3,\"z\":4},\"arr\":[5],\"n\":1,\"add\":\"s\",\"e\":{}}"));
+    }
+
+    /// <summary>Слияния нескольких вызывающих в один тик не затирают друг друга, а событие одно.</summary>
+    /// <remarks>Ради этого PopulateState и существует: SetState поверх прочитанного GetState читает State,
+    /// который до тика ещё не изменился, и вторая запись теряет первую.</remarks>
+    [Test]
+    public void PopulateState_TwiceInOneTickKeepsBoth() {
+      Topic t = root.Get("/a");
+      Tick();
+      ClearEvents();
+      t.PopulateState(Json("{'mi':{'A':1}}"));
+      t.PopulateState(Json("{'mi':{'B':2}}"));
+      Tick();
+      Assert.That(JsLib.Stringify(t.GetState()), Is.EqualTo("{\"mi\":{\"A\":1,\"B\":2}}"));
+      Assert.That(KindsOf(t), Is.EqualTo(new[] { EventKind.StateChanged }));
+    }
+
+    /// <summary>В одном тике слияние после SetState сливается с его значением, а SetState после слияния его перекрывает.</summary>
+    [Test]
+    public void PopulateState_AndSetStateInOneTickKeepTheirOrder() {
+      Topic a = root.Get("/a");
+      Topic b = root.Get("/b");
+      a.SetState(Json("{'x':1}"));
+      a.PopulateState(Json("{'y':2}"));
+      b.PopulateState(Json("{'y':2}"));
+      b.SetState(Json("{'x':1}"));
+      Tick();
+      using(Assert.EnterMultipleScope()) {
+        Assert.That(JsLib.Stringify(a.GetState()), Is.EqualTo("{\"x\":1,\"y\":2}"));
+        Assert.That(JsLib.Stringify(b.GetState()), Is.EqualTo("{\"x\":1}"));
+      }
+    }
+
+    [Test]
+    public void PopulateState_WithoutChangeIsNotAnEvent() {
+      Topic t = root.Get("/a");
+      t.SetState(Json("{'o':{'x':1}}"));
+      Tick();
+      ClearEvents();
+      t.PopulateState(Json("{'o':{'x':1}}"));
+      Tick();
+      Assert.That(KindsOf(t), Is.Empty);
+    }
+
+    [Test]
+    public void PopulateState_RejectsANonObject() {
+      Topic t = root.Get("/a");
+      Action number = () => t.PopulateState(Num(1));
+      Action array = () => t.PopulateState(Json("[1]"));
+      Assert.That(number, Throws.ArgumentException);
+      Assert.That(array, Throws.ArgumentException);
+    }
+
+    private static JSC.JSValue Json(string text) {
+      return JsLib.ParseJson(text.Replace('\'', '"'));
+    }
+
     #endregion State
 
     #region JsValueTypeName

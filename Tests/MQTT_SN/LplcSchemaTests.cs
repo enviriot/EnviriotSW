@@ -90,6 +90,29 @@ namespace X13.Tests {
       }
     }
 
+    /// <summary>Тип pa0 и пресет редактора DevicePLC тоже объявляет LPLC.xst, а не base.xst Repository.</summary>
+    [Test]
+    public void Type_Pa0AndThePlcPresetComeFromTheMqttSnTypes() {
+      using (var rs = typeof(Repo).Assembly.GetManifestResourceStream("X13.Repository.base.xst")) {
+        using (var reader = new System.IO.StreamReader(rs)) {
+          Xst.Import(reader, null);
+        }
+      }
+      Tick();
+      Assert.That(root.Get("/$YS/TYPES/Ext/DevicePLC", false), Is.Null, "base.xst тип pa0 не объявляет");
+      ImportTypes();
+      Tick();
+      var s = root.Get("/$YS/TYPES/Ext/DevicePLC", false).GetState();
+      var preset = root.Get("/$YS/TYPES/Editor/DevicePLC", false).GetState();
+      using (Assert.EnterMultipleScope()) {
+        Assert.That(s.AsString("editor", null), Is.EqualTo("DevicePLC"));
+        Assert.That(s.Field("Action").Select(kv => kv.Value.AsString("name", null)),
+          Is.EqualTo(new[] { "MQTT_SN.PLC.Build", "MQTT_SN.PLC.Run", "MQTT_SN.PLC.Start", "MQTT_SN.PLC.Stop" }));
+        Assert.That(JsLib.Stringify(preset), Is.EqualTo("{\"editor\":\"Status\",\"enum\":\"PlcStatus\"}"));
+        Assert.That(Keys(root.Get("/$YS/TYPES/Enum/PlcStatus", false).GetState()), Is.EqualTo(new[] { "1", "2" }));
+      }
+    }
+
     /// <summary>Каталог - только выходы this.X: Q даёт тип. Пишется, только если изменился.</summary>
     [Test]
     public void SyncFunc_WritesTheOutputsOfTheSource() {

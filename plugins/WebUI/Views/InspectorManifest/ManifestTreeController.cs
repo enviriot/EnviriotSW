@@ -45,7 +45,6 @@ namespace X13.WebUI {
         // node is always IsGroupHeader/object-typed and never itself committed.
         return ViewOpResult.Error("view_commit_not_supported", "Manifest root cannot be committed directly");
       }
-      if(PlcReportFields.RejectWrite(_rootTopic, fieldPath, value)) return ViewOpResult.Error("field_readonly", "PLC availability reports are read-only");
       _rootTopic.SetField(fieldPath, value, Prim);
       return ViewOpResult.Success();
     }
@@ -59,7 +58,7 @@ namespace X13.WebUI {
       SchemaOverlay overlay = SchemaOverlay.ForManifest(_rootTopic).At(fieldPath);
       JSC.JSValue schema = overlay == null ? null : overlay.Descriptor;
       JSC.JSValue value = ResolveValueAt(fieldPath);
-      items = new List<MenuItemDto>();
+      items = new List<MenuItemDto>() { MenuBuilder.CopyFieldPathItem(MenuBuilder.ManifestPath(_rootTopic.path, fieldPath)) };
 
       bool isReadonly = (schema.AsInt("attr", 0) & 2) != 0;
       bool isValueObject = value.IsObject();
@@ -76,7 +75,7 @@ namespace X13.WebUI {
         Cmd = "delete",
         Text = "Delete",
         Icon = "/ide/icons/cm_delete.png",
-        Enabled = !string.IsNullOrEmpty(fieldPath) && !isRequired && !PlcReportFields.RejectWrite(_rootTopic, fieldPath, JSC.JSValue.Null),
+        Enabled = !string.IsNullOrEmpty(fieldPath) && !isRequired,
         Willful = false,
       });
       return ViewOpResult.Success();
@@ -155,6 +154,7 @@ namespace X13.WebUI {
       string resolvedEditor;
       string icon;
       bool readonlyFlag;
+      EditorPreset preset = null;
       if(isRoot) {
         // The root represents the manifest object itself. Per InManifest's WPF ctor
         // (UpdateType(_tManifest.State, _data.Manifest) - the schema passed for the root node
@@ -165,16 +165,16 @@ namespace X13.WebUI {
         icon = "/ide/icons/ty_obj.png";
         readonlyFlag = false;
       } else {
-        string editor = JsonTreeRowHelpers.ResolveEditorName(schema, value);
-        resolvedEditor = JsonTreeRowHelpers.ResolvedEditorOrDefault(editor);
+        preset = EditorPreset.Of(JsonTreeRowHelpers.ResolveEditorName(schema, value));
+        resolvedEditor = JsonTreeRowHelpers.ResolvedEditorOrDefault(preset.Editor);
         icon = JsonTreeRowHelpers.ResolveRowIcon(schema, value, resolvedEditor, _rootTopic.path, fieldPath);
         readonlyFlag = (schema.AsInt("attr", 0) & 2) != 0;
       }
 
       string optionsKey = null;
       JSC.JSValue options = null;
-      if(!isRoot && resolvedEditor == "Enum") {
-        optionsKey = schema.AsString("enum", null);
+      if(!isRoot && EnumHelper.UsesEnum(resolvedEditor)) {
+        optionsKey = schema.AsString("enum", null) ?? preset.Enum;
         options = EnumHelper.ResolveOptionsForSource(optionsKey);
       }
 
@@ -189,6 +189,7 @@ namespace X13.WebUI {
         Readonly = readonlyFlag,
         OptionsKey = optionsKey,
         Options = options,
+        EditorArgs = preset == null ? null : preset.Args,
       };
     }
 

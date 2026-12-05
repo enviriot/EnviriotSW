@@ -35,6 +35,8 @@ namespace X13.MQTT {
     public void Start() {
       _verboserSR = JsExtLib.EnsureCfg(Owner, "verbose",
         Topic.Attribute.Required | Topic.Attribute.DB, v => verbose = v, false);
+      // Раздел MQTT общей схемы манифеста: Inspector предлагает его в меню Add.
+      Topic.root.Get(Repo.MANIFEST_SCHEMA).PopulateState(JsLib.ParseJson(@"{""mi"":{""MQTT"":{""default"":{""publish"":true,""subscribe"":true,""uri"":"""",""retained"":false},""mi"":{""publish"":{""default"":true,""hint"":""publish enabled""},""retained"":{""default"":false,""hint"":""publish with retained flag""},""subscribe"":{""default"":true,""hint"":""subscribe enabled""},""uri"":{""default"":""""}}}}}"));
       _subMq = Topic.root.Subscribe(SubRec.SubMask.Field | SubRec.SubMask.All, "MQTT.uri", SubFunc);
     }
     public void Tick() {

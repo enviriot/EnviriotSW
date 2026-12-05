@@ -139,6 +139,59 @@ namespace X13 {
     public static JSC.JSValue Clone(JSC.JSValue org) {
       return Clone(org, null);
     }
+
+    /// <summary>Сливает <paramref name="source"/> в <paramref name="target"/>, не изменяя ни один из них.</summary>
+    /// <remarks>Обычные объекты сливаются рекурсивно по ключам; массивы, даты и прочие значения заменяются
+    /// целиком. null и undefined в <paramref name="source"/> удаляют ключ, как в <see cref="SetField"/>.
+    /// Новые объекты создаются только на изменившемся пути, остальные ветви общие с <paramref name="target"/>.
+    /// Если ничего не изменилось, возвращается сам <paramref name="target"/>, поэтому пустое слияние
+    /// отличается сравнением по ссылке.</remarks>
+    public static JSC.JSValue Merge(JSC.JSValue target, JSC.JSValue source) {
+      if(!IsPlainObject(source)) {
+        return source;
+      }
+      bool merge = IsPlainObject(target);
+      Dictionary<string, JSC.JSValue> changes = null;   // ключ -> новое значение; null - удалить
+      foreach(var kv in source) {
+        JSC.JSValue old = merge ? target.GetProperty(kv.Key) : JSC.JSValue.NotExists;
+        JSC.JSValue value = kv.Value.IsNullOrUndefined() ? null : Merge(old, kv.Value);
+        bool changed = value == null ? old.Defined : !SameValue(old, value);
+        if(!changed) {
+          continue;
+        }
+        if(changes == null) {
+          changes = new Dictionary<string, JSC.JSValue>();
+        }
+        changes[kv.Key] = value;
+      }
+      if(changes == null) {
+        // Не объект в цели заменяется объектом из source, даже пустым: иначе {} в новый ключ не попал бы вовсе.
+        return merge ? target : JSC.JSObject.CreateObject();
+      }
+      JSC.JSObject result = JSC.JSObject.CreateObject();
+      if(merge) {
+        foreach(var kv in target) {
+          JSC.JSValue value;
+          if(!changes.TryGetValue(kv.Key, out value)) {
+            result[kv.Key] = kv.Value;
+          } else if(value != null) {
+            result[kv.Key] = value;   // замена остаётся на месте ключа
+          }
+        }
+      }
+      foreach(var kv in changes) {
+        if(kv.Value != null && !result.GetProperty(kv.Key).Defined) {
+          result[kv.Key] = kv.Value;
+        }
+      }
+      return result;
+    }
+
+    /// <summary>Обычный объект: сливается по ключам, а не заменяется целиком.</summary>
+    /// <remarks>Точный тип, а не IsObject: массив, дата и ByteArray тоже объекты, но их значение неделимо.</remarks>
+    internal static bool IsPlainObject(JSC.JSValue value) {
+      return value.IsObject() && value.Value != null && value.Value.GetType() == typeof(JSC.JSObject);
+    }
     private static JSC.JSValue Clone(JSC.JSValue org, HashSet<object> path) {
       if(org == null || !org.Defined) {
         return org;

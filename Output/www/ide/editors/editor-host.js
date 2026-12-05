@@ -79,7 +79,7 @@ export class X13EditorHost extends LitElement {
   }
 
   // Lets an editor trigger a req.rpc command against its own row's vid (e.g. the
-  // DevicePLC editor's inline Build/Run/Start/Stop buttons) the same way commit()
+  // action buttons of the Status editor, see action-buttons.js) the same way commit()
   // lets it trigger req.commit - bubbles to app-shell.js's #onEditorRpc, which is the
   // only place that actually calls api.rpc.
   #rpc(cmd) {
@@ -143,6 +143,11 @@ export function applyRowToEditor(editor, row, selected = false, view = 'row') {
   editor.value = row?.value;
   editor.state = row?.value;
   editor.enumSource = undefined;
+  // Варианты источника enum, параметры пресета редактора и кнопки действий (см. status-editor.js);
+  // остальным редакторам не мешают.
+  editor.options = row?.options;
+  editor.editorArgs = row?.editorArgs;
+  editor.buttons = row?.buttons;
   if(editor.localName === DEFAULT_EDITOR_TAG) {
     editor.state = row?.value;
     editor.displayValue = row?.displayValue;

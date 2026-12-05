@@ -34,3 +34,20 @@ export function parseConstructorValue(text) {
   if(!Number.isFinite(number)) throw new Error('Expected a finite number');
   return number;
 }
+
+// Состояние для редактора Status. options - варианты источника enum в виде, который отдаёт сервер
+// ({value, label, title, background}); у объекта-источника value - строковый ключ, у массива - индекс,
+// поэтому сравнение строковое. args - параметры пресета: valueField выбирает ключ из объектного
+// значения ({st, via}), noteField - текст заметки. Значение, которого нет среди вариантов, - unknown.
+export function resolveStatus(value, options, args) {
+  const isObject = value !== null && typeof value === 'object';
+  const valueField = typeof args?.valueField === 'string' ? args.valueField : null;
+  const noteField = typeof args?.noteField === 'string' ? args.noteField : null;
+  const key = valueField && isObject ? value[valueField] : value;
+  const note = noteField && isObject && typeof value[noteField] === 'string' ? value[noteField] : '';
+  const item = Array.isArray(options) && key !== undefined && key !== null && typeof key !== 'object'
+    ? options.find((option) => option && String(option.value) === String(key))
+    : undefined;
+  if(!item) return { known: false, label: 'unknown', title: '', background: '', note };
+  return { known: true, label: String(item.label ?? key), title: item.title || '', background: item.background || '', note };
+}

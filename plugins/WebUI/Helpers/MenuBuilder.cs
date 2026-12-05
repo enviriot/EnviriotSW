@@ -41,6 +41,38 @@ namespace X13.WebUI {
       };
     }
 
+    internal const string CopyPathCmd = "copy-path";
+
+    // Полный путь поля для Copy path: "<путь топика>/+<путь в State>" и "<путь топика>/#<путь в манифесте>".
+    // Имя топика не может быть ни "+", ни "#" (Topic.IsValidName), так что сегмент-маркер с топиком не спутать.
+    internal static string StatePath(string topicPath, string fieldPath) {
+      return FieldAddress(topicPath, '+', fieldPath);
+    }
+
+    internal static string ManifestPath(string topicPath, string fieldPath) {
+      return FieldAddress(topicPath, '#', fieldPath);
+    }
+
+    private static string FieldAddress(string topicPath, char marker, string fieldPath) {
+      string topic = string.IsNullOrEmpty(topicPath) || topicPath == "/" ? string.Empty : topicPath;
+      return topic + "/" + marker + (fieldPath ?? string.Empty);
+    }
+
+    // Кнопка или пункт меню несёт свою цель в args.path: клиент берёт её вместо пути топика из vid.
+    internal static void SetPath(MenuItemDto item, string path, string hint) {
+      JSC.JSObject args = JSC.JSObject.CreateObject();
+      args["path"] = path;
+      item.Args = args;
+      if(hint != null) item.Hint = hint;
+    }
+
+    // Copy path строки State/манифеста в Inspector: путь поля, а не топика.
+    internal static MenuItemDto CopyFieldPathItem(string path) {
+      MenuItemDto item = MenuItem(CopyPathCmd, "Copy path", "/ide/icons/cm_path.png", null, true);
+      SetPath(item, path, "Copy " + path);
+      return item;
+    }
+
     private static MenuItemDto MenuItem(string cmd, string text, string icon, string hint, bool enabled) {
       return new MenuItemDto() {
         Kind = MenuItemKind.Item,
@@ -133,64 +165,63 @@ namespace X13.WebUI {
     }
 
     private static List<MenuItemDto> ResolveActionItems(Topic topic) {
-      Dictionary<string, MenuItemDto> items = new Dictionary<string, MenuItemDto>(StringComparer.Ordinal);
-      AddActionItemsFromValue(topic.GetField("Action"), items, topic.path);
-
-      Topic typeTopic = ResolveTopicType(topic);
-      if(typeTopic != null) {
-        JSC.JSValue typeState = typeTopic.GetState();
-        if(typeState.IsObject()) AddActionItemsFromValue(typeState["Action"], items, typeTopic.path);
-      }
-
-      return items.Values.OrderBy(z => z.Text ?? z.Cmd, StringComparer.Ordinal).ToList();
-    }
-
-    private static void AddActionItemsFromValue(JSC.JSValue actions, Dictionary<string, MenuItemDto> items, string topicPath) {
-      if(!actions.IsObject()) return;
-      foreach(var kv in actions) {
-        JSC.JSValue action = kv.Value;
-        if(!action.IsObject()) continue;
-
-        string name = action.AsString("name", null);
-        if(string.IsNullOrWhiteSpace(name)) name = kv.Key;
-        if(string.IsNullOrWhiteSpace(name) || items.ContainsKey(name)) continue;
-
-        string text = action.AsString("text", null);
-        if(string.IsNullOrWhiteSpace(text)) text = name;
-        items.Add(name, new MenuItemDto() {
-          Kind = MenuItemKind.Item,
-          Cmd = "action:" + name,
-          Text = text,
-          Icon = ResolveMenuIcon(action.AsString("icon", null), name, topicPath),
-          Hint = action.AsString("hint", null),
-          Enabled = true,
-          Willful = false,
-        });
-      }
+      return ResolveActions(topic)
+        .Select(a => {
+          string text = a.Descriptor.AsString("text", null);
+          return new MenuItemDto() {
+            Kind = MenuItemKind.Item,
+            Cmd = "action:" + a.Name,
+            Text = string.IsNullOrWhiteSpace(text) ? a.Name : text,
+            Icon = ResolveMenuIcon(a.Descriptor.AsString("icon", null), a.Name, a.SourcePath),
+            Hint = a.Descriptor.AsString("hint", null),
+            Enabled = true,
+            Willful = false,
+          };
+        })
+        .OrderBy(z => z.Text ?? z.Cmd, StringComparer.Ordinal)
+        .ToList();
     }
 
     internal static bool ResolveActionDescriptor(Topic topic, string name, out JSC.JSValue descriptor) {
-      Dictionary<string, JSC.JSValue> descriptors = new Dictionary<string, JSC.JSValue>(StringComparer.Ordinal);
-      AddActionDescriptorsFromValue(topic == null ? null : topic.GetField("Action"), descriptors);
+      ActionEntry entry = ResolveActions(topic).Find(a => a.Name == name);
+      descriptor = entry == null ? null : entry.Descriptor;
+      return entry != null;
+    }
+
+    /// <summary>Действие, объявленное топиком или его типом.</summary>
+    internal sealed class ActionEntry {
+      public string Name;
+      public JSC.JSValue Descriptor;
+      /// <summary>Топик, объявивший действие: от него зависит имя иконки из data:image.</summary>
+      public string SourcePath;
+    }
+
+    /// <summary>Действия топика в порядке объявления: сначала собственные, затем типа.</summary>
+    /// <remarks>Совпавшее имя берётся один раз, собственная запись перекрывает запись типа. Меню сортирует
+    /// пункты по подписи, а кнопки (ActionButtons) идут в порядке объявления.</remarks>
+    internal static List<ActionEntry> ResolveActions(Topic topic) {
+      List<ActionEntry> result = new List<ActionEntry>();
+      if(topic == null) return result;
+      HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+      AddActions(topic.GetField("Action"), topic.path, result, seen);
 
       Topic typeTopic = ResolveTopicType(topic);
       if(typeTopic != null) {
         JSC.JSValue typeState = typeTopic.GetState();
-        if(typeState.IsObject()) AddActionDescriptorsFromValue(typeState["Action"], descriptors);
+        if(typeState.IsObject()) AddActions(typeState["Action"], typeTopic.path, result, seen);
       }
-
-      return descriptors.TryGetValue(name, out descriptor);
+      return result;
     }
 
-    private static void AddActionDescriptorsFromValue(JSC.JSValue actions, Dictionary<string, JSC.JSValue> descriptors) {
+    private static void AddActions(JSC.JSValue actions, string sourcePath, List<ActionEntry> result, HashSet<string> seen) {
       if(!actions.IsObject()) return;
       foreach(var kv in actions) {
         JSC.JSValue action = kv.Value;
         if(!action.IsObject()) continue;
         string name = action.AsString("name", null);
         if(string.IsNullOrWhiteSpace(name)) name = kv.Key;
-        if(string.IsNullOrWhiteSpace(name) || descriptors.ContainsKey(name)) continue;
-        descriptors.Add(name, action);
+        if(string.IsNullOrWhiteSpace(name) || !seen.Add(name)) continue;
+        result.Add(new ActionEntry() { Name = name, Descriptor = action, SourcePath = sourcePath });
       }
     }
 
@@ -270,6 +301,19 @@ namespace X13.WebUI {
       JSC.JSValue state = typeTopic.GetState();
       if(!state.IsObject()) return JSC.JSValue.NotExists;
       return state["Children"];
+    }
+
+    /// <summary>Запись ребёнка с этим именем в Children родителя: из собственного манифеста, затем из State типа.</summary>
+    /// <remarks>Только объектная форма Children: строковый путь называет каталог шаблонов Add, а не детей.
+    /// Запись не обязана быть шаблоном Add: без default и manifest она пункта Add не даёт и лишь описывает
+    /// существующего ребёнка - например, multiline у src программы pa0.</remarks>
+    internal static JSC.JSValue ChildEntry(Topic parent, string name) {
+      if(parent == null || string.IsNullOrEmpty(name)) return JSC.JSValue.NotExists;
+      JSC.JSValue own = parent.GetField("Children");
+      if(own.IsObject() && own[name].IsObject()) return own[name];
+      JSC.JSValue type = TypeChildrenValue(ResolveTopicType(parent));
+      if(type.IsObject() && type[name].IsObject()) return type[name];
+      return JSC.JSValue.NotExists;
     }
 
     private static Topic ResolveTopicType(Topic topic) {
@@ -377,11 +421,10 @@ namespace X13.WebUI {
     private static List<RcUse> BuildUsedResources(Topic topic, Dictionary<string, AddActionEntry> actions) {
       List<RcUse> used = new List<RcUse>();
       if(topic == null) return used;
+      List<string> identity = IdentityFields();
       foreach(Topic child in topic.children) {
-        string resourceName = child.GetField("MQTT-SN.tag").AsString(null);
-        if(string.IsNullOrEmpty(resourceName)) resourceName = child.name;
-        AddActionEntry entry;
-        if(!actions.TryGetValue(resourceName, out entry)) continue;
+        AddActionEntry entry = TemplateOf(child, actions, identity);
+        if(entry == null) continue;
         JSC.JSValue action = entry.Action;
         string rc = action.AsString("rc", null);
         if(string.IsNullOrWhiteSpace(rc)) continue;
@@ -402,7 +445,55 @@ namespace X13.WebUI {
       return used;
     }
 
-    private static string ResolveMenuIcon(string icon, string fallbackKey, string topicPath) {
+    /// <summary>Шаблон Children, из которого создан ребёнок, или null.</summary>
+    /// <remarks>Имя ребёнка ненадёжно: топик могли переименовать, а устройство само создаёт детей с именем по
+    /// тегу (Ai0), тогда как Add называет их ключом шаблона (Ai00). Поэтому сначала ищется шаблон, у которого
+    /// в manifest то же значение поля-идентификатора, что у ребёнка. Значение, совпавшее с несколькими шаблонами
+    /// (например, тег "---" у служебных детей), ребёнка не опознаёт - тогда шаблон ищется по имени.</remarks>
+    internal static AddActionEntry TemplateOf(Topic child, Dictionary<string, AddActionEntry> actions, IList<string> identity) {
+      if(child == null || actions == null) return null;
+      if(identity != null) {
+        foreach(string path in identity) {
+          JSC.JSValue value = child.GetField(path);
+          if(value.IsNullOrUndefined()) continue;
+          AddActionEntry found = null;
+          bool ambiguous = false;
+          foreach(AddActionEntry entry in actions.Values) {
+            if(!JsLib.SameValue(entry.Action.Field("manifest").Field(path), value)) continue;
+            if(found != null) {
+              ambiguous = true;
+              break;
+            }
+            found = entry;
+          }
+          if(found != null && !ambiguous) return found;
+        }
+      }
+      AddActionEntry byName;
+      return actions.TryGetValue(child.name, out byName) ? byName : null;
+    }
+
+    /// <summary>Пути полей манифеста, помеченных в общей схеме признаком identity.</summary>
+    internal static List<string> IdentityFields() {
+      List<string> paths = new List<string>();
+      Topic schema = Topic.root.Get(Repo.MANIFEST_SCHEMA, false);
+      if(schema != null) CollectIdentityFields(schema.GetState().Field("mi"), null, paths);
+      return paths;
+    }
+
+    private static void CollectIdentityFields(JSC.JSValue catalog, string prefix, List<string> paths) {
+      if(!catalog.IsObject()) return;
+      foreach(var kv in catalog) {
+        JSC.JSValue descriptor = kv.Value;
+        if(!descriptor.IsObject()) continue;
+        string relative = ManifestTreeController.AddDescriptorPath(descriptor) ?? kv.Key;
+        string path = prefix == null ? relative : prefix + "." + relative;
+        if(descriptor.AsBool("identity", false)) paths.Add(path);
+        CollectIdentityFields(descriptor.Field("mi"), path, paths);
+      }
+    }
+
+    internal static string ResolveMenuIcon(string icon, string fallbackKey, string topicPath) {
       if(!string.IsNullOrWhiteSpace(icon)) {
         if(IconResource.IsAllowedIconPath(icon)) return icon;
         if(icon.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) {

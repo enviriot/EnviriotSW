@@ -24,7 +24,6 @@ namespace X13.WebUI {
   /// (<c>Fields</c> у State, <c>mi</c> у Manifest) и набор источников — см. <see cref="ForState"/>
   /// и <see cref="ForManifest"/>.</para></remarks>
   internal sealed class SchemaOverlay {
-    private const string ManifestSchemaTopicPath = "/$YS/TYPES/Ext/Manifest";
     private const string CoreTypesTopicPath = "/$YS/TYPES/Core";
 
     /// <summary>Один слой наложения.</summary>
@@ -64,7 +63,7 @@ namespace X13.WebUI {
     /// <summary>Схема манифеста топика: глобальная схема, каталог типа, собственный манифест.</summary>
     internal static SchemaOverlay ForManifest(Topic topic) {
       List<Source> sources = new List<Source>(3);
-      Topic schemaTopic = Topic.root.Get(ManifestSchemaTopicPath, false);
+      Topic schemaTopic = Topic.root.Get(Repo.MANIFEST_SCHEMA, false);
       AddSource(sources, schemaTopic == null ? null : schemaTopic.GetState(), true);
       JSC.JSValue manifest = topic == null ? null : topic.GetField(null);
       AddSource(sources, TypeState(manifest), true);

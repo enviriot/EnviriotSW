@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { ViewStore } from '../../Output/www/ide/services/view-store.js';
 import { DocumentSession } from '../../Output/www/ide/components/document-session.js';
-import { CELL, CANVAS_PAD } from '../../Output/www/ide/components/logram-scene.js';
+import { CELL, CANVAS_PAD, ICON_SIZE } from '../../Output/www/ide/components/logram-scene.js';
 
 // Keep the real component, scene, viewport and store; replace only Lit/DOM integration.
 const template = (strings, ...values) => ({ strings, values });
@@ -30,9 +30,10 @@ function load(url) {
     modules.set(url.href, (async () => {
       let module;
       if(url.pathname.endsWith('/lib/lit-all.min.js')) {
-        module = new SyntheticModule(['LitElement', 'html', 'svg', 'css'], function() {
+        module = new SyntheticModule(['LitElement', 'html', 'svg', 'css', 'styleMap'], function() {
           this.setExport('LitElement', LitElement);
           for(const name of ['html', 'svg', 'css']) this.setExport(name, template);
+          this.setExport('styleMap', (value) => value);
         }, { context, identifier: url.href });
       }
       else if(['/context-menu.js', '/breadcrumb-bar.js'].some((name) => url.pathname.endsWith(name))) {
@@ -49,9 +50,9 @@ function load(url) {
 }
 const module = await load(new URL('../../Output/www/ide/components/logram-document.js', import.meta.url));
 await module.evaluate();
-const { X13LogramDocument } = module.namespace;
-const displayModule = await load(new URL('../../Output/www/ide/editors/display-editors.js', import.meta.url));
-const { X13DevicePlcEditor } = displayModule.namespace;
+const { X13LogramDocument, TEXT_GAP, TEXT_BASELINE, TRACE_RISE } = module.namespace;
+const buttonsModule = await load(new URL('../../Output/www/ide/editors/action-buttons.js', import.meta.url));
+const { X13ActionButtons } = buttonsModule.namespace;
 
 function* templates(value) {
   if(Array.isArray(value)) {
@@ -279,6 +280,136 @@ test('constructor row right-click opens the argument menu without starting a dra
   assert.deepEqual(f.rpcs, []);
 });
 
+function logramParameterFixture() {
+  const f = fixture();
+  f.doc.view = 'logram';
+  const block = { vid: 'logram#/L1/A01', editor: 'LogramBlock', name: 'A01', x: 3, y: 2, width: 6, height: 5, constructorRows: [
+    { name: 'OnDelay', label: 'OnDelay', position: 1, text: '1500', value: '1500', format: null, editable: true },
+    { name: 'OffDelay', label: 'OffDelay', position: 2, text: '0', value: '0', format: null, editable: false }] };
+  const pin = { vid: block.vid + '/In', editor: 'LogramPin', name: 'In', pinDirection: 'in', pinIndex: 3 };
+  f.doc.rows = [block, pin];
+  f.doc.willUpdate(new Map([['rows', []]]));
+  return { ...f, block };
+}
+
+test('Logram parameter row targets its child topic and sends the entered text to the server', async () => {
+  const f = logramParameterFixture();
+  const menus = [];
+  f.doc.api.menu = async vid => { menus.push(vid); return { items: [] }; };
+  await binding(find(f.doc, 'class="constructor-value"'), '@contextmenu=')({ ...event({}), clientX: 120, clientY: 80 });
+  assert.deepEqual(menus, [f.block.vid + '/OnDelay']);
+  const item = { cmd: 'edit-param', args: { name: 'OnDelay', text: '1500' } };
+  binding(find(f.doc, '<x13-context-menu'), '@menu-command=').call(f.doc, { detail: { cmd: 'edit-param', item } });
+  assert.equal(f.doc.argumentState.text, '1500');
+  const input = { value: ' 2500 ', setCustomValidity() {}, reportValidity() {} };
+  const field = find(f.doc, 'class="argument-input name-input"');
+  binding(field, '@input=').call(f.doc, event(input));
+  assert.equal(f.doc.argumentState.preview, undefined, 'the server parses parameter text by its kind');
+  await binding(field, '@keydown=').call(f.doc, event(input, 'Enter'));
+  assert.deepEqual(JSON.parse(JSON.stringify(f.rpcs)), [[f.block.vid + '/OnDelay', 'set-param', { name: 'OnDelay', text: ' 2500 ' }]]);
+  assert.equal(f.doc.argumentState, null);
+});
+
+test('Logram parameter menu forwards Boolean choices and ignores edits of a readonly row', () => {
+  const f = logramParameterFixture();
+  const choice = { cmd: 'set-param', args: { name: 'OnDelay', text: 'true' } };
+  f.doc.menuState = { vid: f.block.vid + '/OnDelay', items: [choice], x: 120, y: 80 };
+  binding(find(f.doc, '<x13-context-menu'), '@menu-command=').call(f.doc, { detail: { cmd: 'set-param', item: choice } });
+  assert.deepEqual(f.rpcs, [[f.block.vid + '/OnDelay', 'set-param', choice.args]]);
+  const edit = { cmd: 'edit-param', args: { name: 'OffDelay', text: '0' } };
+  f.doc.menuState = { vid: f.block.vid + '/OffDelay', items: [edit], x: 120, y: 80 };
+  binding(find(f.doc, '<x13-context-menu'), '@menu-command=').call(f.doc, { detail: { cmd: 'edit-param', item: edit } });
+  assert.equal(f.doc.argumentState, null);
+});
+
+test('double-click on a parameter or constructor row is left to the block, which opens itself', t => {
+  context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+  t.after(() => { delete context.CustomEvent; });
+  for(const f of [logramParameterFixture(), constructorPointerFixture(t)]) {
+    const dispatched = [];
+    f.doc.dispatchEvent = e => dispatched.push(e);
+    const row = find(f.doc, 'class="constructor-value"');
+    assert.equal(row.strings.some(part => part.endsWith('@dblclick=')), false, `${f.doc.view}: the row has no double-click of its own`);
+    binding(find(f.doc, 'class="block-body'), '@dblclick=')();
+    assert.deepEqual(dispatched.map(e => [e.type, e.detail.cmd, e.detail.path]), [['segment-command', 'open', f.block.vid.slice(f.block.vid.indexOf('#') + 1)]]);
+    assert.equal(f.doc.argumentState, null);
+  }
+});
+
+test('LPLC constructor row toolbar acts on the block and Delete clears the argument', t => {
+  const f = constructorPointerFixture(t);
+  context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+  t.after(() => { delete context.CustomEvent; });
+  const dispatched = [];
+  f.doc.dispatchEvent = e => dispatched.push([e.detail.cmd, e.detail.path]);
+  const vid = f.block.vid + '/args.Seed';
+  const command = item => {
+    f.doc.menuState = { vid, items: [item], x: 1, y: 1 };
+    binding(find(f.doc, '<x13-context-menu'), '@menu-command=').call(f.doc, { detail: { cmd: item.cmd, item } });
+  };
+  for(const cmd of ['open', 'show-in-workspace', 'copy-path']) command({ cmd });
+  assert.deepEqual(dispatched, ['open', 'show-in-workspace', 'copy-path'].map(cmd => [cmd, '/dev/node/pa1/F1']));
+  dispatched.length = 0;
+  for(const cmd of ['open', 'copy-path']) command({ cmd, args: { path: '/dev/node/pa1/F1/#LPLC.args.Seed' } });
+  assert.deepEqual(dispatched, [['open', '/dev/node/pa1/F1'], ['copy-path', '/dev/node/pa1/F1/#LPLC.args.Seed']], 'Copy path takes the field path the server names, Open stays on the block');
+  command({ cmd: 'set-arg', args: { name: 'Seed', unset: true } });
+  assert.deepEqual(f.rpcs, [[vid, 'set-arg', { name: 'Seed', unset: true }]]);
+});
+
+test('an input fed from outside the diagram is drawn as a rectangle, as in ES; other pin dots stay circles', () => {
+  const f = fixture();
+  const variable = { vid: 'lplc#/dev/node/M2', editor: 'LogramVariable', name: 'M2', x: 10, y: 6, width: 3, height: 1 };
+  const shapes = (pinSource, variableSource) => {
+    f.doc.rows = [f.block, { ...f.pin, ...pinSource }, { ...variable, ...variableSource }];
+    f.doc.willUpdate(new Map([['rows', []]]));
+    return [...templates(f.doc.render())]
+      .filter(n => /^<(rect|circle) class=$/.test(n.strings[0]) && String(n.values[0]).startsWith('pin-dot'))
+      .map(n => n.strings[0].slice(1, n.strings[0].indexOf(' '))).sort();
+  };
+  const outside = { sourceVid: 'lplc#/Test/L1/LED', sourceLocal: false };
+  assert.deepEqual(shapes({}, {}), ['circle', 'circle']);
+  assert.deepEqual(shapes({}, outside), ['circle', 'rect'], 'variable bound outside by Logram.bind');
+  assert.deepEqual(shapes(outside, outside), ['rect', 'rect'], 'block input whose source is not drawn');
+});
+
+test('variable dots open their own menu in both views, and toolbar commands reach the shell with a topic path', async t => {
+  let f;
+  for(const [view, vid] of [['lplc', 'lplc#/dev/node/M1'], ['logram', 'logram#/L1/v1']]) {
+    f = fixture();
+    f.doc.view = view;
+    f.doc.rows = [{ vid, editor: 'LogramVariable', name: 'v1', x: 4, y: 6, width: 3, height: 1 }];
+    f.doc.willUpdate(new Map([['rows', []]]));
+    const menus = [];
+    f.doc.api.menu = async vid => { menus.push(vid); return { items: [] }; };
+    f.doc.renderRoot.querySelector = selector => selector === '.surface' ? { getBoundingClientRect: () => ({ left: 100, top: 50 }) } : null;
+    const at = (cellX, cellY) => ({ ...event({}), clientX: 100 + cellX * CELL + CANVAS_PAD, clientY: 50 + cellY * CELL + CANVAS_PAD });
+    const contextMenu = binding(find(f.doc, 'class="viewport"'), '@contextmenu=');
+    for(const cellX of [4, 7, 5.5]) await contextMenu.call(f.doc, at(cellX, 6));
+    assert.deepEqual(menus, [vid + '#in', vid + '#out', vid], view);
+  }
+
+  context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+  t.after(() => { delete context.CustomEvent; });
+  const dispatched = [];
+  f.doc.dispatchEvent = e => dispatched.push([e.type, e.detail.cmd, e.detail.path]);
+  const command = (vid, item) => {
+    f.doc.menuState = { vid, items: [item], x: 1, y: 1 };
+    binding(find(f.doc, '<x13-context-menu'), '@menu-command=').call(f.doc, { detail: { cmd: item.cmd, item } });
+  };
+  command('logram#/L1/v1#in', { cmd: 'show-in-workspace', args: { path: '/src/value' } });
+  command('logram#/L1/v1#in', { cmd: 'copy-path' });
+  command('logram#/L1/v1#out', { cmd: 'open' });
+  command('logram#/L1/v1#out', { cmd: 'show-in-workspace' });
+  assert.deepEqual(dispatched, [
+    ['segment-command', 'show-in-workspace', '/src/value'],
+    ['segment-command', 'copy-path', '/L1/v1'],
+    ['segment-command', 'open', '/L1/v1'],
+    ['segment-command', 'show-in-workspace', '/L1/v1']]);
+  command('logram#/L1/v1#in', { cmd: 'trace' });
+  command('logram#/L1/v1#in', { cmd: 'unbind' });
+  assert.deepEqual(f.rpcs, [['logram#/L1/v1#in', 'trace'], ['logram#/L1/v1#in', 'unbind']]);
+});
+
 function configRows(bus = 0, sda = 'SDA', scl = null) {
   return [bus, sda, scl].map((value, index) => ({ name: ['TwiNr', 'SdaPin', 'SclPin'][index], label: ['TWI', 'SDA', 'SCL'][index],
     position: index + 1, value, text: value == null ? '<unset>' : String(value), format: null, editable: true,
@@ -294,17 +425,21 @@ for(const constructorRows of [configRows(0, null, 0), configRows(1, 'SDA_ALIAS',
     const geometry = blockGeometry(f.block);
     const icon = find(f.doc, 'class="block-icon"');
     assert.equal(binding(icon, ' href='), f.block.icon);
-    assert.equal(binding(icon, ' x=') + 8, (geometry.x0 + geometry.x1) / 2);
-    assert.equal(binding(icon, ' y=') + 8, geometry.anchorY);
+    const oneRow = blockGeometry({ x: 0, y: 0, width: 1, height: 1 });
+    assert.equal(oneRow.y1 - oneRow.y0, ICON_SIZE, 'an icon fills the body of a one-row block');
+    assert.equal(CELL - ICON_SIZE, 2, 'blocks on adjacent rows keep 1 px each');
+    assert.equal(binding(icon, ' width='), ICON_SIZE);
+    assert.equal(binding(icon, ' x=') + ICON_SIZE / 2, (geometry.x0 + geometry.x1) / 2);
+    assert.equal(binding(icon, ' y=') + ICON_SIZE / 2, geometry.anchorY);
     const labels = [...templates(f.doc.render())].filter((node) => node.strings.join('').includes('class="constructor-value"'));
     assert.equal(labels.length, 3);
     labels.forEach((label, index) => {
       assert.ok(label.values.includes(constructorRows[index].label));
       assert.ok(label.values.includes(constructorRows[index].text));
-      assert.equal(binding(label, 'text-anchor="end" x='), geometry.x1 - 6);
-      assert.equal(binding(label, '<text x='), geometry.x0 + 6);
+      assert.equal(binding(label, 'text-anchor="end" x='), geometry.x1 - TEXT_GAP);
+      assert.equal(binding(label, '<text x='), geometry.x0 + TEXT_GAP);
     });
-    assert.equal(binding(find(f.doc, '<rect class="block-body '), ' height='), 70);
+    assert.equal(binding(find(f.doc, '<rect class="block-body '), ' height='), 3 * CELL + ICON_SIZE);
     assert.equal(buildScene(f.doc.rows).pins.length, 0);
     for(const name of ['pin-hit', 'pin-constant', 'constructor-title', 'constructor-divider']) {
       assert.equal(find(f.doc, `class="${name}"`), undefined);
@@ -324,7 +459,7 @@ for(const type of ['evnt.add', 'evnt.upd']) {
     assert.ok(labels[1].values.includes('SDA_ALIAS'));
     assert.ok(labels[2].values.includes('<unset>'));
     assert.equal(binding(find(f.doc, 'class="block-icon"'), ' href='), '/ide/icons/ty_topic.png');
-    assert.equal(binding(find(f.doc, '<rect class="block-body '), ' height='), 70);
+    assert.equal(binding(find(f.doc, '<rect class="block-body '), ' height='), 3 * CELL + ICON_SIZE);
     assert.deepEqual(f.doc.rows.find((row) => row.vid === f.block.vid).constructorRows, constructorRows);
     assert.deepEqual(f.commits, []);
     assert.deepEqual(f.rpcs, []);
@@ -360,13 +495,13 @@ for(const type of ['evnt.add', 'evnt.upd']) {
     f.pin.pinIndex = 2;
     f.send({ type: 'evnt.add', ...f.block });
     f.send({ type: 'evnt.add', ...f.pin });
-    assert.equal(binding(find(f.doc, 'class="constructor-argument"'), ' y='), 75);
-    assert.equal(binding(find(f.doc, 'class="pin-constant"'), ' y='), 90);
-    assert.equal(binding(find(f.doc, 'class="constructor-divider"'), '\n            y1='), 81);
+    assert.equal(binding(find(f.doc, 'class="constructor-argument"'), ' y='), (f.block.y + 1) * CELL + TEXT_BASELINE);
+    assert.equal(binding(find(f.doc, 'class="pin-constant"'), ' y='), (f.block.y + 2) * CELL);
+    assert.equal(binding(find(f.doc, 'class="constructor-divider"'), '\n            y1='), (f.block.y + 1.5) * CELL);
     const row = type === 'evnt.add' ? f.block : { vid: f.block.vid };
     f.send({ type, ...row, constructorArgs: ['Seed: 9'] });
     assert.ok(find(f.doc, 'class="constructor-argument"').values.includes('Seed: 9'));
-    assert.equal(binding(find(f.doc, 'class="pin-constant"'), ' y='), 90);
+    assert.equal(binding(find(f.doc, 'class="pin-constant"'), ' y='), (f.block.y + 2) * CELL);
     assert.deepEqual(f.commits, []);
     assert.deepEqual(f.rpcs, []);
   });
@@ -378,7 +513,7 @@ test('constructor labels survive position patches and disappear when a replaceme
   f.send({ type: 'evnt.upd', vid: f.block.vid, x: 8, y: 7 });
   const label = find(f.doc, 'class="constructor-argument"');
   assert.ok(label.values.includes('First: 1'));
-  assert.equal(binding(label, ' y='), 147);
+  assert.equal(binding(label, ' y='), (7 + 1) * CELL + TEXT_BASELINE);
   f.send({ type: 'evnt.add', ...f.block });
   assert.equal(find(f.doc, 'class="constructor-argument"'), undefined);
   assert.equal(Object.hasOwn(f.doc.rows.find((row) => row.vid === f.block.vid), 'constructorArgs'), false);
@@ -401,13 +536,13 @@ test('blocks without constructor metadata keep their original presentation', () 
   f.send({ type: 'evnt.add', ...f.pin });
   assert.equal(find(f.doc, 'class="constructor-title"'), undefined);
   assert.equal(find(f.doc, 'class="constructor-argument"'), undefined);
-  assert.equal(binding(find(f.doc, 'class="pin-constant"'), ' y='), 72);
+  assert.equal(binding(find(f.doc, 'class="pin-constant"'), ' y='), (f.block.y + f.pin.pinIndex) * CELL);
 });
 
 test('unlinked input label is gray, pin-centered and editable even when unset', () => {
   const f = fixture();
   const label = find(f.doc, 'class="pin-constant"');
-  assert.equal(binding(label, ' y='), 72);
+  assert.equal(binding(label, ' y='), (f.block.y + f.pin.pinIndex) * CELL);
   assert.ok(label.strings.join('').includes('dominant-baseline="middle"'));
   assert.ok(label.values.includes('…'));
   assert.match(X13LogramDocument.styles.strings.join(''), /\.pin-constant\s*\{[^}]*fill:\s*#6b7280/);
@@ -536,7 +671,7 @@ test('regular Logram trace labels and variable-style elements do not get the edi
   f.doc.view = 'logram';
   f.pin.trace = true;
   assert.equal(find(f.doc, 'class="pin-constant"'), undefined);
-  assert.equal(binding(find(f.doc, 'class="pin-trace"'), ' y='), 64);
+  assert.equal(binding(find(f.doc, 'class="pin-trace"'), ' y='), (f.block.y + f.pin.pinIndex) * CELL - TRACE_RISE);
   f.doc.view = 'lplc';
   f.doc.rows = [{ ...f.block, editor: 'LogramVariable', constantEditable: true, displayValue: '5' }];
   f.doc.willUpdate(new Map([['rows', []]]));
@@ -561,6 +696,19 @@ test('ViewStore retains eligibility and value changes without affecting legacy r
   assert.equal(Object.hasOwn(store.rows[0], 'constantEditable'), false);
 });
 
+test('zoom keeps its on-screen range whatever the cell size: 9..90 px per cell, opening 1:1', async () => {
+  const { LogramViewport } = (await load(new URL('../../Output/www/ide/components/logram-viewport.js', import.meta.url))).namespace;
+  const box = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) };
+  const viewport = new LogramViewport({ addController() {}, requestUpdate() {}, renderRoot: { querySelector: () => box } });
+  assert.equal(viewport.scale, 1, 'a diagram opens 1:1, icons at their own size');
+  viewport.zoomBy(1000);
+  assert.ok(Math.abs(viewport.scale * CELL - 90) < 1e-9);
+  viewport.zoomBy(1e-6);
+  assert.ok(Math.abs(viewport.scale * CELL - 9) < 1e-9);
+  viewport.reset();
+  assert.equal(viewport.scale, 1, 'Reset view returns to 1:1');
+});
+
 test('LPLC output trace renders beside the output without an inline editor', () => {
   const f = fixture('5');
   const output = { vid: f.block.vid + '/out.Q', editor: 'LogramPin', name: 'Q', pinDirection: 'out', pinIndex: 0, trace: true, displayValue: '12.5' };
@@ -569,7 +717,7 @@ test('LPLC output trace renders beside the output without an inline editor', () 
   const trace = find(f.doc, 'class="pin-trace"');
   assert.ok(trace.values.includes('12.5'));
   assert.equal(binding(trace, 'text-anchor='), 'start');
-  assert.equal(binding(trace, ' y='), 40);
+  assert.equal(binding(trace, ' y='), f.block.y * CELL - TRACE_RISE, 'above its own output row, as in regular Logram');
   assert.ok(find(f.doc, 'class="pin-constant"'), 'input constant editor remains available');
   output.trace = false;
   assert.equal(find(f.doc, 'class="pin-trace"'), undefined);
@@ -604,100 +752,112 @@ test('LPLC trace value patches and explicit off preserve existing routes', () =>
   assert.equal(store.rows[0].sourceVid, sourceVid);
 });
 
-function plcFixture(plcModified = null) {
+// Кнопки корня схемы приходят с сервера готовыми (buttons строки холста): клиент не знает имён действий PLC.
+const BUTTONS = [
+  { cmd: 'action:Test.Build', text: 'Build program', hint: 'Compile', icon: '/ide/icons/plc_build.svg', group: 'Program', pressed: true, color: '#8080ff' },
+  { cmd: 'action:Test.Run', text: 'Run', icon: '/ide/icons/plc_run.svg', group: 'Program', pressed: false },
+  { cmd: 'action:Test.Start', text: 'Start PLC', icon: '/ide/icons/plc_start.svg', group: 'PLC', pressed: false },
+  { cmd: 'action:Test.Stop', text: 'Stop PLC', hint: 'Stop', group: 'PLC', pressed: true },
+];
+
+function buttonsFixture(buttons = BUTTONS) {
   const f = fixture('5');
-  f.canvas = { vid: 'lplc#/dev/node/Logic', editor: 'LogramCanvas', level: 0, value: 2, plcModified };
+  f.canvas = { vid: 'lplc#/dev/node/Logic', editor: 'LogramCanvas', level: 0, value: 2, buttons };
   f.doc.rows = [f.canvas, ...f.doc.rows];
   f.doc.willUpdate(new Map([['rows', []]]));
   return f;
 }
 
-function compactEditor(f) {
-  const controls = find(f.doc, 'class="plc-controls"');
-  const editor = new X13DevicePlcEditor();
-  editor.compact = binding(controls, '.compact=');
-  editor.modified = binding(controls, '.modified=');
-  editor.state = binding(controls, '.state=');
-  editor.rpc = binding(controls, '.rpc=');
-  return editor;
+function canvasButtons(f) {
+  const controls = find(f.doc, 'class="action-controls"');
+  const element = new X13ActionButtons();
+  element.compact = binding(controls, '.compact=');
+  element.buttons = binding(controls, '.buttons=');
+  element.rpc = binding(controls, '.rpc=');
+  return element;
+}
+function buttonNodes(element, kind) {
+  return [...templates(element.render())].filter((node) => node.strings.join('').includes(`class="${kind} `));
 }
 
-for(const [value, kind] of [[null, 'unknown'], [false, 'matches'], [true, 'modified']]) {
-  test(`PLC comparison ${value} uses a ${kind} status icon with a tooltip`, () => {
-    const f = plcFixture(value);
-    const editor = compactEditor(f);
-    assert.equal(editor.compact, true);
-    const statuses = find(editor, 'aria-label="PLC status"');
-    const kinds = statuses.strings.flatMap((part, index) => part.endsWith('class="plc-status ') ? [statuses.values[index]] : []);
-    assert.deepEqual(Array.from(kinds), ['error', kind]);
-    const titles = statuses.strings.flatMap((part, index) => part.endsWith(' title=') ? [statuses.values[index]] : []);
-    assert.equal(titles[0], 'PLC: stop');
-    assert.match(titles[1], /acknowledged/);
-    assert.equal([...templates(editor.render())].filter((node) => node.strings.join('').includes('<svg')).length, 6);
-    assert.equal(find(editor, 'class="text"'), undefined);
-  });
-}
+test('the canvas shows the root row buttons as icons grouped as the server declared them', () => {
+  const element = canvasButtons(buttonsFixture());
+  assert.equal(element.compact, true);
+  const groups = [...templates(element.render())].filter((node) => node.strings.join('').includes('role="group"'));
+  assert.deepEqual(groups.map((group) => binding(group, 'aria-label=')), ['Program', 'PLC']);
+  const buttons = buttonNodes(element, 'icon-button');
+  assert.deepEqual(buttons.map((button) => [binding(button, 'aria-label='), binding(button, 'class="icon-button '),
+    binding(button, 'aria-pressed='), binding(button, 'title=')]), [
+    ['Build program', 'pressed', 'true', 'Compile'],
+    ['Run', '', 'false', 'Run'],
+    ['Start PLC', '', 'false', 'Start PLC'],
+    ['Stop PLC', 'pressed', 'true', 'Stop'],
+  ]);
+  assert.deepEqual({ ...binding(buttons[0], 'style=') }, { color: '#8080ff' });
+  assert.deepEqual({ ...binding(buttons[3], 'style=') }, {}, 'pressed without a color keeps the CSS default');
+  const icon = [...templates(buttons[0])].find((node) => node.strings.join('').includes('class="icon"'));
+  assert.deepEqual({ ...binding(icon, 'style=') }, { '--icon': 'url("/ide/icons/plc_build.svg")' });
+  assert.equal(buttons[3].values.at(-1), 'S', 'a button without an icon shows the first letter of its text');
+});
 
-test('the compact action icons send all four commands to the LPLC program root', async () => {
-  const f = plcFixture(false);
-  const editor = compactEditor(f);
-  const buttons = [...templates(editor.render())].filter((node) => node.strings.join('').includes('class="plc-action"'));
-  assert.equal(buttons.length, 4);
-  const names = ['Build', 'Run', 'Start', 'Stop'];
-  for(let i = 0; i < buttons.length; i++) {
-    assert.equal(binding(buttons[i], 'aria-label='), names[i]);
-    assert.ok(binding(buttons[i], 'title=').startsWith(names[i]));
-    assert.ok([...templates(buttons[i])].some((node) => node.strings.join('').includes('<svg')));
+test('canvas buttons send their commands to the program root', async () => {
+  const f = buttonsFixture();
+  for(const button of buttonNodes(canvasButtons(f), 'icon-button')) {
     const click = event({});
-    binding(buttons[i], '@click=')(click);
+    binding(button, '@click=')(click);
     assert.equal(click.prevented, true);
     assert.equal(click.stopped, true);
   }
   await Promise.resolve();
-  assert.deepEqual(f.rpcs, names.map((name) => [f.canvas.vid, `action:MQTT_SN.PLC.${name}`]));
+  assert.deepEqual(f.rpcs, BUTTONS.map((button) => [f.canvas.vid, button.cmd]));
   assert.deepEqual(f.commits, []);
 });
 
-test('default pa0 controls retain their text buttons', () => {
-  const editor = new X13DevicePlcEditor();
-  const buttons = [...templates(editor.render())].filter((node) => node.strings.join('').includes('class="plc-action"'));
-  assert.deepEqual(buttons.map((button) => button.values.at(-1)), ['Build', 'Run', 'Start', 'Stop']);
-  assert.equal(find(editor, 'class="compact"'), undefined);
+test('outside the canvas the buttons are plain text commands in declaration order', () => {
+  const element = new X13ActionButtons();
+  element.buttons = BUTTONS;
+  const buttons = [...templates(element.render())].filter((node) => node.strings.join('').includes('class="text-button"'));
+  assert.deepEqual(buttons.map((button) => [button.values.at(-1), binding(button, 'title=')]), [
+    ['Build program', 'Compile'],
+    ['Run', 'Run'],
+    ['Start PLC', 'Start PLC'],
+    ['Stop PLC', 'Stop'],
+  ]);
+  assert.ok(buttons.every((button) => !/pressed|style=/.test(button.strings.join(''))), 'Inspector buttons show no pressed state');
+  assert.equal(find(element, 'role="group"'), undefined);
 });
 
-test('PLC groups follow Reset view and have spacing between groups', () => {
-  const f = plcFixture();
+test('canvas buttons follow Reset view with spacing between groups', () => {
+  const f = buttonsFixture();
   const document = f.doc.render();
-  const index = document.values.findIndex((value) => value?.strings?.join('').includes('class="plc-controls"'));
+  const index = document.values.findIndex((value) => value?.strings?.join('').includes('class="action-controls"'));
   assert.ok(index >= 0);
   assert.match(document.strings[index], /title="Reset view">⟲<\/button>\s*$/);
   assert.match(document.strings[index + 1], /^\s*<\/div>/);
-  assert.match(X13LogramDocument.styles.strings.join(''), /\.plc-controls\s*\{\s*margin-top:\s*12px/);
-  const css = [...templates(X13DevicePlcEditor.styles)].map((t) => t.strings.join('')).join('');
+  assert.match(X13LogramDocument.styles.strings.join(''), /\.action-controls\s*\{\s*margin-top:\s*12px/);
+  const css = [...templates(X13ActionButtons.styles)].map((t) => t.strings.join('')).join('');
   assert.match(css, /\.compact\s*\{\s*gap:\s*12px/);
-  assert.equal(find(f.doc, 'class="plc-toolbar"'), undefined);
 });
 
-test('PLC actions stay out of ordinary Logram and leave inline constants available', () => {
-  const f = plcFixture();
+test('a canvas without buttons shows no action controls and inline constants stay available', () => {
+  const f = buttonsFixture();
   edit(f);
   assert.ok(f.doc.constantState);
-  assert.ok(find(f.doc, 'class="plc-controls"'));
-  f.doc.view = 'logram';
-  assert.equal(find(f.doc, 'class="plc-controls"'), undefined);
-  f.doc.view = 'lplc';
-  f.doc.rows = f.doc.rows.filter((row) => row !== f.canvas);
-  assert.equal(find(f.doc, 'class="plc-controls"'), undefined);
+  assert.ok(find(f.doc, 'class="action-controls"'));
+  f.doc.rows = f.doc.rows.map((row) => row === f.canvas ? { ...row, buttons: null } : row);
+  assert.equal(find(f.doc, 'class="action-controls"'), undefined);
+  f.doc.rows = f.doc.rows.filter((row) => row.editor !== 'LogramCanvas');
+  assert.equal(find(f.doc, 'class="action-controls"'), undefined);
 });
 
-test('PLC action failures are handled without an unhandled rejection', async () => {
-  const f = plcFixture();
+test('canvas action failures are handled without an unhandled rejection', async () => {
+  const f = buttonsFixture();
   const warnings = [];
   const original = context.console;
   context.console = { ...console, warn: (...args) => warnings.push(args) };
   try {
     f.doc.api.rpc = async () => { throw new Error('Device unavailable'); };
-    await binding(find(f.doc, 'class="plc-controls"'), '.rpc=')('action:MQTT_SN.PLC.Run');
+    await binding(find(f.doc, 'class="action-controls"'), '.rpc=')('action:Test.Run');
     assert.equal(warnings.length, 1);
     assert.equal(warnings[0][2], f.canvas.vid);
     assert.match(warnings[0][3].message, /unavailable/);
@@ -705,62 +865,30 @@ test('PLC action failures are handled without an unhandled rejection', async () 
   finally { context.console = original; }
 });
 
-test('ViewStore preserves all comparison states and canvas replacement keeps its descendants', () => {
-  const f = plcFixture();
+test('ViewStore keeps the canvas buttons and canvas replacement keeps its descendants', () => {
+  const f = buttonsFixture();
   const store = new ViewStore();
   store.add(f.canvas);
   store.add({ ...f.block, level: 1 });
   store.add({ ...f.pin, level: 2 });
-  for(const value of [false, true, null]) {
-    store.update({ vid: f.canvas.vid, plcModified: value });
-    assert.equal(store.rows[0].plcModified, value);
-    store.add({ ...f.canvas, plcModified: value, value: 1 });
-    assert.equal(store.rows[0].plcModified, value);
-    assert.equal(store.rows[0].value, 1);
-    assert.equal(store.rows.length, 3);
-    f.doc.rows = store.rows;
-    f.doc.willUpdate(new Map([['rows', []]]));
-    assert.ok(find(f.doc, 'class="plc-controls"'));
-  }
+  const toggled = BUTTONS.map((button) => ({ ...button, pressed: !button.pressed }));
+  store.update({ vid: f.canvas.vid, buttons: toggled });
+  assert.equal(store.rows[0].buttons, toggled);
+  store.add({ ...f.canvas, buttons: BUTTONS, value: 1 });
+  assert.equal(store.rows[0].buttons, BUTTONS);
+  assert.equal(store.rows[0].value, 1);
+  assert.equal(store.rows.length, 3);
+  f.doc.rows = store.rows;
+  f.doc.willUpdate(new Map([['rows', []]]));
+  assert.ok(find(f.doc, 'class="action-controls"'));
   store.add({ vid: f.canvas.vid, editor: 'LogramCanvas', level: 0 });
-  assert.equal(Object.hasOwn(store.rows[0], 'plcModified'), false);
+  assert.equal(Object.hasOwn(store.rows[0], 'buttons'), false);
 });
 
-test('opening builds only the current program once, not on rendering or status updates', () => {
-  const f = plcFixture();
-  const update = () => f.doc.updated(new Map([['rows', []]]));
-  update();
-  assert.deepEqual(f.rpcs, [[f.canvas.vid, 'action:MQTT_SN.PLC.Build']]);
-  f.canvas.plcModified = false;
+test('opening a program sends no command from the client: Build on open is the server onOpen action', () => {
+  const f = buttonsFixture();
+  f.doc.updated(new Map([['rows', []], ['view', 'logram'], ['api', null]]));
   f.doc.render();
-  update();
-  update();
-  assert.equal(f.rpcs.length, 1);
-  f.doc.rows = [];
-  update();
-  f.doc.rows = [f.canvas];
-  update();
-  assert.equal(f.rpcs.length, 2);
-  const other = { ...f.canvas, vid: 'lplc#/dev/other/Logic' };
-  f.doc.rows = [other];
-  update();
-  assert.deepEqual(f.rpcs[2], [other.vid, 'action:MQTT_SN.PLC.Build']);
-  f.doc.disconnectedCallback();
-  update();
-  assert.equal(f.rpcs.length, 4);
-});
-
-test('automatic Build waits for the API and never applies to ordinary Logram', () => {
-  const f = plcFixture();
-  const api = f.doc.api;
-  f.doc.api = null;
   f.doc.updated(new Map([['rows', []]]));
   assert.deepEqual(f.rpcs, []);
-  f.doc.view = 'logram';
-  f.doc.api = api;
-  f.doc.updated(new Map([['api', null]]));
-  assert.deepEqual(f.rpcs, []);
-  f.doc.view = 'lplc';
-  f.doc.updated(new Map([['view', 'logram']]));
-  assert.deepEqual(f.rpcs, [[f.canvas.vid, 'action:MQTT_SN.PLC.Build']]);
 });

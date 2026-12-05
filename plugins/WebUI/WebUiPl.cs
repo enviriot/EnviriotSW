@@ -23,6 +23,7 @@ namespace X13.WebUI {
     }
 
     public void Start() {
+      DeclareManifestSchema();
       _config = new WebUiConfig(Owner);
       _config.Start();
       // Before the host too, and for a stronger reason than the ACL below: with no port open
@@ -87,6 +88,13 @@ namespace X13.WebUI {
 
     private bool TryStart(int port) {
       return _host != null && _host.TryStart(port);
+    }
+
+    /// <summary>Раздел прав дашборда в общей схеме манифеста.</summary>
+    private static void DeclareManifestSchema() {
+      Topic.root.Get(Repo.MANIFEST_SCHEMA).PopulateState(JsLib.ParseJson(@"{""mi"":{"
+        + @"""DashboardRO"":{""path"":""dashboard.netRO"",""default"":""local, 127.0.0.0/8"",""hint"":""networks allowed to read this subtree from a dashboard""},"
+        + @"""DashboardRW"":{""path"":""dashboard.netRW"",""default"":""local, 127.0.0.0/8"",""hint"":""networks allowed to write this subtree from a dashboard""}}}"));
     }
   }
 }

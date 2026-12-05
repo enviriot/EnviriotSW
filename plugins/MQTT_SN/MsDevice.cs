@@ -467,7 +467,7 @@ namespace X13.Periphery {
               }
               break;
             case DType.LOG: {
-                string str = string.Format("{0} msgId={2:X4}  msg={1}", owner.name, tmp.Data == null ? "null" : (BitConverter.ToString(tmp.Data) + "[" + Encoding.ASCII.GetString(tmp.Data.Select(z => (z < 0x20 || z > 0x7E) ? (byte)'.' : z).ToArray()) + "]"), tmp.MessageId);
+                string str = string.Format("{0} msgId={2:X4}  msg={1}", owner.name, tmp.Data == null ? "null" : (Encoding.ASCII.GetString(tmp.Data.Select(z => (z < 0x20 || z > 0x7E) ? (byte)'.' : z).ToArray())), tmp.MessageId);
                 switch(tmp.TopicId) {
                 case LOG_D_ID:
                   Log.Debug("{0}", str);
@@ -983,9 +983,6 @@ namespace X13.Periphery {
           string field = ti.tag.Substring(1);
           JSC.JSValue report = ti.TopicId == AVAILABLE_PINS ? (JSC.JSValue)new ByteArray(msgData.ToArray()) : (JSC.JSValue)(int)msgData[0];
           ti.topic.SetField(field, report, owner);
-          string descriptor = "mi.MQTT-SN.mi." + field.Substring("MQTT-SN.".Length);
-          ti.topic.SetField(descriptor + ".attr", 2, owner);
-          ti.topic.SetField(descriptor + ".editor", ti.TopicId == AVAILABLE_PINS ? "ByteArray" : "Integer", owner);
           return;
         }
         JSC.JSValue val;
@@ -1287,9 +1284,6 @@ namespace X13.Periphery {
       _toActive = (uint)(dt.Ticks >> 16);
 #if DEBUG
       _to_Msg = msg;
-      if(_pl.verbose) {
-        Log.Debug("$ {0}._activeTimer={1:HH:mm:ss.ff} msg={2}", owner.name, dt, msg!=null?msg.ToString():"null");
-      }
 #endif
     }
     internal void Disconnect(ushort duration = 0) {

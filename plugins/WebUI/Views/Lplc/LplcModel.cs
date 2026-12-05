@@ -59,7 +59,13 @@ namespace X13.WebUI {
       public Topic Topic;
       public Topic Program;
       public string Pin;
+      /// <summary>Точка переменной или аппаратного Pin, по которой открыто меню: VariableInput, VariableOutput
+      /// или null - само тело. Команды всё равно относятся к самому элементу.</summary>
+      public string Point;
     }
+
+    internal const string VariableInput = "in";
+    internal const string VariableOutput = "out";
 
     internal static bool IsProgram(Topic t) {
       return t != null && !t.disposed && string.Equals(TypeOf(t), ProgramType, StringComparison.Ordinal);
@@ -205,10 +211,20 @@ namespace X13.WebUI {
 
     /// <summary>Resolves an lplc# vid; null - not part of any LPLC program.</summary>
     /// <remarks>A pin vid (lplc#&lt;block&gt;/in.A, lplc#&lt;block&gt;/out.Q) is recognised first: the
-    /// last segment is a valid topic name, so a plain lookup would simply find nothing.</remarks>
+    /// last segment is a valid topic name, so a plain lookup would simply find nothing. Поле vid - точка
+    /// переменной или Pin (lplc#&lt;переменная&gt;#in, как в Logram); с любым другим полем - null.</remarks>
     internal static Target Resolve(string vid) {
       if(!string.Equals(VidHelper.GetView(vid), ViewName, StringComparison.Ordinal)) return null;
-      string path = VidHelper.GetTopicPath(vid);
+      string point = VidHelper.GetFieldPath(vid);
+      if(point.Length == 0) return ResolvePath(VidHelper.GetTopicPath(vid));
+      if(point != VariableInput && point != VariableOutput) return null;
+      Target target = ResolvePath(VidHelper.GetTopicPath(vid));
+      if(target == null || target.Kind != TargetKind.Variable && !(target.Kind == TargetKind.Block && IsPin(target.Topic))) return null;
+      target.Point = point;
+      return target;
+    }
+
+    private static Target ResolvePath(string path) {
       if(string.IsNullOrEmpty(path) || path == "/") return null;
       int slash = path.LastIndexOf('/');
       string last = path.Substring(slash + 1);
@@ -348,6 +364,14 @@ namespace X13.WebUI {
     /// <summary>An input fed by anything - a source or a constant; "", null and absent are not.</summary>
     internal static bool IsConnected(JSC.JSValue link) {
       return IsConstant(link) || !string.IsNullOrEmpty(link.AsString(null));
+    }
+
+    internal const string OutsideBindField = "Logram.bind";
+
+    /// <summary>Вход переменной привязан извне: Logram.bind. Его ставит, например, перетаскивание
+    /// переменной устройства в Logram - значение тогда приходит из переменной той схемы.</summary>
+    internal static bool IsBoundOutside(Topic t) {
+      return t != null && !string.IsNullOrEmpty(t.GetField(OutsideBindField).AsString(null));
     }
 
     // === Pin modes - the PLC description of the device type ===

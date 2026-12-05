@@ -24,7 +24,7 @@ namespace X13.WebUI {
   /// расписаны в комментарии над этим классом.</remarks>
   internal static class LogramWireRouter {
     // No CellSize constant here any more: nothing in the solution referenced it (the
-    // client keeps its own CELL = 16 and everything on the wire is sent in grid cells),
+    // client keeps its own CELL in logram-scene.js and everything on the wire is sent in grid cells),
     // so it was a second, unenforced copy of a value that must match the client's -
     // authoritative-looking and never actually checked against anything.
 

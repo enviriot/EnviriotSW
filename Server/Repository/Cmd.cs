@@ -76,6 +76,27 @@ namespace X13.Repository {
     }
   }
 
+  /// <summary>Слияние объектов в State: каждый объект сливается с тем State, что есть на момент применения.</summary>
+  /// <remarks>Несколько слияний одного топика за тик копятся в одной команде и применяются по очереди,
+  /// поэтому вызывающие, пишущие разные ключи, не затирают друг друга. См. Repo.Dispatch.</remarks>
+  internal sealed class CmdPopulate : Cmd {
+    public readonly JSValue[] Values;
+    public CmdPopulate(Topic target, JSValue[] values, Topic author) : base(target, author) { this.Values = values; }
+    public override Phase Phase { get { return Phase.State; } }
+    public override TopicEvent Apply() {
+      JSValue old = Target.GetState();
+      JSValue cur = old;
+      foreach (JSValue v in Values) {
+        cur = JsLib.Merge(cur, v);
+      }
+      if (JsLib.SameValue(old, cur)) {
+        return null;   // Merge возвращает прежний State, если ничего не изменилось
+      }
+      Topic.SetValue(Target, cur);
+      return TopicEvent.StateChanged(Target, old, Author);
+    }
+  }
+
   /// <summary>Одна запись в манифест и одно событие.</summary>
   /// <remarks>Несколько записей в один топик в течение тика используют общий пакет: вместе они формируют
   /// один новый манифест, который устанавливает первая применённая команда. При этом каждая команда сообщает

@@ -279,7 +279,8 @@ export class X13TreeDocumentBase extends LitElement {
     if(!cmd || !row?.vid) return;
 
     if(cmd === 'copy-path') {
-      await this._writeClipboard(getTopicPath(row.vid));
+      // Строка State/манифеста называет полный путь поля сама (args.path: <топик>/+<поле>, <топик>/#<поле>).
+      await this._writeClipboard(e.detail?.item?.args?.path || getTopicPath(row.vid));
       return;
     }
     if(cmd === 'cut') {

@@ -35,6 +35,7 @@ namespace X13.Tests {
       andType.SetState(JsLib.ParseJson("{\"Children\":{\"A\":{\"ddr\":-1},\"Q\":{\"ddr\":1}}}"));
 
       Topic diagram = root.Get("/L1");
+      diagram.SetField("type", Str("Core/Logram"));
       _block = root.Get("/L1/b1");
       _block.SetField("type", Str("LoBlock/Binary/AND"));
       root.Get("/L1/b1/A");
@@ -128,20 +129,122 @@ namespace X13.Tests {
       Assert.That(Flag(upd, "trace"), Is.False, "выключение обязано назваться: это единственный кадр о нём");
     }
 
-    /// <summary>Пункт меню есть у переменной и нет у блока.</summary>
+    /// <summary>Trace есть у pin-ов, включая точки переменной, и нет у тела блока и переменной.</summary>
     /// <remarks>У блока собственное состояние клиенту не отправляется вовсе, поэтому флагу там нечего
-    /// было бы показывать; его значения несут пины, у каждого свой Trace.</remarks>
+    /// было бы показывать; его значения несут пины, у каждого свой Trace. Переменная - один топик с двумя
+    /// точками, и её Trace живёт в меню этих точек: vid переменной с полем in/out.</remarks>
     [Test]
-    public void Menu_VariableOffersTraceAndBlockDoesNot() {
-      MenuItemDto traced = LogramPaletteBuilder.BuildElementMenu(_traced).FirstOrDefault(i => i.Cmd == "trace");
-      Assert.That(traced, Is.Not.Null);
-      Assert.That(traced.Checked, Is.True);
+    public void Menu_TraceIsOfferedOnPinsOnly() {
+      Assert.That(Buttons(LogramPaletteBuilder.BuildElementMenu(_traced)).Any(i => i.Cmd == "trace"), Is.False);
+      Assert.That(Buttons(LogramPaletteBuilder.BuildElementMenu(_block)).Any(i => i.Cmd == "trace"), Is.False);
 
-      MenuItemDto plain = LogramPaletteBuilder.BuildElementMenu(_plain).FirstOrDefault(i => i.Cmd == "trace");
-      Assert.That(plain, Is.Not.Null);
-      Assert.That(plain.Checked, Is.False);
+      Assert.That(Buttons(Menu("/L1/v1#out")).Single(i => i.Cmd == "trace").Checked, Is.True);
+      Assert.That(Buttons(Menu("/L1/v2#in")).Single(i => i.Cmd == "trace").Checked, Is.False);
+      Assert.That(Buttons(LogramPaletteBuilder.BuildPinMenu(root.Get("/L1/b1/Q"))).Single(i => i.Cmd == "trace").Checked, Is.False);
+    }
 
-      Assert.That(LogramPaletteBuilder.BuildElementMenu(_block).Any(i => i.Cmd == "trace"), Is.False);
+    /// <summary>Open, Show in Workspace, Copy path и Delete - одной верхней строкой toolbar у блока, pin-а и переменной.</summary>
+    [Test]
+    public void Menu_ToolbarIsTheFirstRowEverywhere() {
+      var menus = new Dictionary<string, List<MenuItemDto>> {
+        { "block", LogramPaletteBuilder.BuildElementMenu(_block) },
+        { "pin", LogramPaletteBuilder.BuildPinMenu(root.Get("/L1/b1/Q")) },
+        { "variable", LogramPaletteBuilder.BuildElementMenu(_plain) },
+        { "variable pin", Menu("/L1/v2#out") },
+      };
+      foreach(var menu in menus) {
+        Assert.That(menu.Value[0].Kind, Is.EqualTo(MenuItemKind.Toolbar), menu.Key);
+        bool pin = menu.Key.EndsWith("pin");
+        Assert.That(menu.Value[0].Children.Select(i => i.Cmd), Is.EqualTo(pin
+          ? new[] { "open", "show-in-workspace", "copy-path", "trace", "delete" }
+          : new[] { "open", "show-in-workspace", "copy-path", "delete" }), menu.Key);
+        Assert.That(menu.Value.Skip(1).Any(i => i.Kind == MenuItemKind.Toolbar || i.Cmd == "delete"), Is.False, menu.Key);
+      }
+    }
+
+    /// <summary>Show in Workspace входной точки переменной ведёт к источнику Logram.bind, выходной - к самой переменной.</summary>
+    [Test]
+    public void Menu_VariableInputRevealsTheBoundSource() {
+      Topic source = root.Get("/src/value");
+      _plain.SetField("Logram.bind", Str(source.path));
+      Tick();
+      Assert.That(Buttons(Menu("/L1/v2#in")).Single(i => i.Cmd == "show-in-workspace").Args.AsString("path", null), Is.EqualTo("/src/value"));
+      Assert.That(Buttons(Menu("/L1/v2#out")).Single(i => i.Cmd == "show-in-workspace").Args, Is.Null);
+
+      _plain.SetField("Logram.bind", Str("/missing"));
+      Tick();
+      Assert.That(Buttons(Menu("/L1/v2#in")).Single(i => i.Cmd == "show-in-workspace").Args, Is.Null, "нет источника - показывается сама переменная");
+
+      List<MenuItemDto> items;
+      Assert.That(new LogramViewProvider(_sent.Add).BuildMenu(View + "#/L1/b1#in", out items).ErrorCode, Is.EqualTo("view_target_not_found"), "у блока точек-полей нет");
+    }
+
+    /// <summary>Show in Workspace входа блока ведёт к источнику, если это переменная схемы или внешний топик.</summary>
+    /// <remarks>Выход блока этой же схемы виден по проводу - тогда args нет, и показывается сам вход, как и без связи.</remarks>
+    [Test]
+    public void Menu_PinInputRevealsAVariableOrAnOutsideSource() {
+      Topic input = root.Get("/L1/b1/A");
+      root.Get("/src/value");
+      var expected = new Dictionary<string, string> { { "/L1/v1", "/L1/v1" }, { "/src/value", "/src/value" }, { "/L1/b1/Q", null }, { "/missing", null } };
+      foreach(var e in expected) {
+        input.SetField("Logram.bind", Str(e.Key));
+        Tick();
+        Assert.That(ShowPath(LogramPaletteBuilder.BuildPinMenu(input)), Is.EqualTo(e.Value), e.Key);
+      }
+      root.Get("/L1/b1/Q").SetField("Logram.bind", Str("/src/value"));
+      Tick();
+      Assert.That(ShowPath(LogramPaletteBuilder.BuildPinMenu(root.Get("/L1/b1/Q"))), Is.Null, "выход показывает себя");
+    }
+
+    private static string ShowPath(List<MenuItemDto> menu) {
+      MenuItemDto show = Buttons(menu).Single(i => i.Cmd == "show-in-workspace");
+      return show.Args == null ? null : show.Args.AsString("path", null);
+    }
+
+    /// <summary>Disconnect есть у входа pin-а и входной точки переменной и доступен, только пока есть связь.</summary>
+    /// <remarks>Тот же unbind, что Del для выделенного провода, но без клавиатуры. У выходов его нет:
+    /// провод кончается на входе.</remarks>
+    [Test]
+    public void Menu_DisconnectOnInputsWhileConnected() {
+      Topic input = root.Get("/L1/b1/A");
+      Assert.That(Buttons(LogramPaletteBuilder.BuildPinMenu(input)).Single(i => i.Cmd == "unbind").Enabled, Is.False);
+      Assert.That(Buttons(LogramPaletteBuilder.BuildPinMenu(root.Get("/L1/b1/Q"))).Any(i => i.Cmd == "unbind"), Is.False);
+      Assert.That(Buttons(Menu("/L1/v2#out")).Any(i => i.Cmd == "unbind"), Is.False);
+
+      input.SetField("Logram.bind", Str("/L1/v1"));
+      _plain.SetField("Logram.bind", Str("/L1/b1/Q"));
+      Tick();
+      Assert.That(Buttons(LogramPaletteBuilder.BuildPinMenu(input)).Single(i => i.Cmd == "unbind").Enabled, Is.True);
+      Assert.That(Buttons(Menu("/L1/v2#in")).Single(i => i.Cmd == "unbind").Enabled, Is.True);
+      Assert.That(Buttons(LogramPaletteBuilder.BuildPinMenu(input)).Single(i => i.Cmd == "unbind").Hint,
+        Is.EqualTo(LogramPaletteBuilder.DisconnectButton(false).Hint), "подсказка не зависит от связи");
+
+      var provider = new LogramViewProvider(_sent.Add);
+      Assert.That(provider.ExecuteRpc(View + "#/L1/v2#in", "unbind", null).Ok, Is.True);
+      Assert.That(provider.ExecuteRpc(View + "#/L1/b1/A", "unbind", null).Ok, Is.True);
+      Tick();
+      Assert.That(_plain.GetField("Logram.bind").IsNullOrUndefined(), Is.True);
+      Assert.That(input.GetField("Logram.bind").IsNullOrUndefined(), Is.True);
+    }
+
+    /// <summary>Trace и Delete по vid точки переменной применяются к самой переменной.</summary>
+    [Test]
+    public void Rpc_VariablePinVidTargetsTheVariable() {
+      var provider = new LogramViewProvider(_sent.Add);
+      Assert.That(provider.ExecuteRpc(View + "#/L1/v2#in", "trace", null).Ok, Is.True);
+      Tick();
+      Assert.That(_plain.GetField("Logram.trace").AsBool(false), Is.True);
+    }
+
+    private List<MenuItemDto> Menu(string vidPath) {
+      List<MenuItemDto> items;
+      ViewOpResult result = new LogramViewProvider(_sent.Add).BuildMenu(View + "#" + vidPath, out items);
+      Assert.That(result.Ok, Is.True, result.ErrorCode + ": " + result.ErrorMessage);
+      return items;
+    }
+    /// <summary>Пункты меню вместе с кнопками toolbar - одним списком.</summary>
+    private static IEnumerable<MenuItemDto> Buttons(IEnumerable<MenuItemDto> items) {
+      return items.SelectMany(i => i.Kind == MenuItemKind.Toolbar ? (IEnumerable<MenuItemDto>)i.Children : new[] { i });
     }
 
     private static string Vid(string path) {

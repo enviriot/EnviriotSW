@@ -114,9 +114,16 @@ namespace X13.WebUI {
         // nothing. _knownVids guards a topic whose own first SendSnapshot hasn't
         // gone out yet.
         if(p.Kind == EventKind.StateChanged) {
+          if(p.Source == _root) return;
+          // Значение параметра показано текстом в строке блока, а не цветом точки: строка
+          // пересчитывается снимком, который перешлёт только изменившуюся строку блока.
+          if(_parameterVids.Contains(Vid(p.Source))) {
+            ScheduleSnapshot();
+            return;
+          }
           // The _knownVids test and the update it gates have to be one atomic step - a
           // snapshot running concurrently rewrites that set wholesale (see _stateGate).
-          if(p.Source == _root || !_knownVids.Contains(Vid(p.Source))) return;
+          if(!_knownVids.Contains(Vid(p.Source))) return;
           bool isPin = p.Source.parent != null && p.Source.parent != _root;
           if(isPin) SendValueUpdate(p.Source);
           else if(ChildrenSchema(ResolveTypeState(p.Source)) == null) SendValueUpdate(p.Source);
@@ -202,6 +209,8 @@ namespace X13.WebUI {
     // whether a pin still needs sending at all - only elements need the finer
     // position/size diff in _sentElementLayout below.
     private readonly HashSet<string> _knownVids = new HashSet<string>();
+    // vid дочерних топиков-параметров блоков (в том числе ещё не созданных) по последнему снимку.
+    private readonly HashSet<string> _parameterVids = new HashSet<string>(StringComparer.Ordinal);
     /// <summary>What the client already has for one row, by the row's vid.</summary>
     /// <remarks>Was five parallel Dictionary&lt;string,string&gt; under one and the same key
     /// (element/pin fingerprint, colour, displayValue, wire fingerprint), which cost four
@@ -357,6 +366,10 @@ namespace X13.WebUI {
 
       _knownVids.Clear();
       foreach(string vid in currentVids) _knownVids.Add(vid);
+      _parameterVids.Clear();
+      foreach(ElementLayout layout in layouts) {
+        foreach(string name in layout.ParameterNames) _parameterVids.Add(Vid(layout.Topic) + "/" + name);
+      }
       // One sweep. This was four textually identical copies - element, pin, wire, colour - each
       // walking its own dictionary with the very same predicate against the very same
       // currentVids, and the colour one already removing two dictionaries at once.
@@ -433,7 +446,9 @@ namespace X13.WebUI {
       return layout.X + "|" + layout.Y + "|" + layout.WidthCells + "|" + (layout.IsBlock ? layout.HeightCells : 1)
         + "|" + (layout.IsBlock ? EditorBlock : EditorVariable)
         + "|" + (IconResource.Resolve(layout.Topic, null) ?? string.Empty)
-        + "|" + (layout.Topic.name ?? string.Empty);
+        + "|" + (layout.Topic.name ?? string.Empty)
+        + "|" + (layout.ParameterRows == null ? string.Empty : JsLib.Stringify(layout.ParameterRows))
+        + "|" + layout.ConfigurationError;
     }
 
     // Trace and colour are deliberately absent for the same reason - SendTraceUpdate and
@@ -495,6 +510,7 @@ namespace X13.WebUI {
         // where WidthCells already reaches the output pin) and IsBlocked/GetPinCell
         // don't each need their own +1 for it.
         layout.WidthCells = bodyWidthCells + 1;
+        AddParameterRows(layout, Math.Max(inCount, outCount));
       }
       else {
         int nameLen = el.name != null ? el.name.Length : 0;
@@ -502,6 +518,40 @@ namespace X13.WebUI {
         layout.WidthCells = Math.Max(3, (nameLen + 3) * 2 / 5);
       }
       return layout;
+    }
+
+    // Параметры - строки над пинами в том же формате, что constructorRows LogramPLC, и с той же
+    // раскладкой (LplcGraphController.BuildBlockLayout): строка 0 - заголовок с иконкой, строки
+    // параметров на своих позициях cdr, пины - после последней из них.
+    private static void AddParameterRows(ElementLayout layout, int pinRows) {
+      LogramParameters parameters = LogramParameters.Of(layout.Topic);
+      if(parameters.Errors.Count > 0) layout.ConfigurationError = string.Join("; ", parameters.Errors);
+      if(parameters.Items.Count == 0) return;
+      layout.ParameterRows = new JSL.Array();
+      int maxPosition = 0, width = 0, index = 0;
+      foreach(LogramParameter parameter in parameters.Items) {
+        LogramParameterValue value = LogramParameters.Describe(layout.Topic, parameter);
+        JSC.JSObject row = JSC.JSObject.CreateObject();
+        row["name"] = parameter.Name;
+        row["label"] = parameter.Label;
+        row["position"] = parameter.Position;
+        row["text"] = value.Text;
+        row["value"] = value.EditText;
+        row["format"] = parameter.Format == null ? JSC.JSValue.Null : (JSC.JSValue)parameter.Format;
+        row["editable"] = value.Editable;
+        if(value.Error != null) row["error"] = value.Error;
+        layout.ParameterRows[index++] = row;
+        layout.ParameterNames.Add(parameter.Name);
+        maxPosition = Math.Max(maxPosition, parameter.Position);
+        width = Math.Max(width, parameter.Label.Length + value.Text.Length + 4);
+      }
+      int offset = maxPosition + 1;
+      foreach(PinLayout pin in layout.Pins) pin.Index += offset;
+      layout.HeightCells = offset + pinRows;
+      // В 18-х долях клетки: 6 - треть клетки на символ, 9 - полклетки запаса; width уже включает 4
+      // символа на отступы и промежуток. Клиентский символ (13 px при клетке 24 px) ~0,3 клетки.
+      // Та же формула - у строк конструктора LplcGraphController.
+      layout.WidthCells = Math.Max(layout.WidthCells, (width * 6 + 9) / 18);
     }
 
     // Nothing validates Logram.top/left on the way in - LogramViewProvider.Commit writes every
@@ -801,6 +851,8 @@ namespace X13.WebUI {
       // #renderBlock/#renderVariable), same as it already does for position.
       dto["width"] = new JSL.Number(layout.WidthCells);
       dto["height"] = new JSL.Number(layout.IsBlock ? layout.HeightCells : 1);
+      if(layout.ParameterRows != null) dto["constructorRows"] = layout.ParameterRows;
+      if(!string.IsNullOrEmpty(layout.ConfigurationError)) dto["configurationError"] = layout.ConfigurationError;
       return dto;
     }
 
@@ -892,6 +944,9 @@ namespace X13.WebUI {
       internal int HeightCells;
       internal bool IsBlock;
       internal List<PinLayout> Pins = new List<PinLayout>();
+      internal JSL.Array ParameterRows;
+      internal List<string> ParameterNames = new List<string>();
+      internal string ConfigurationError;
     }
 
     private sealed class PinLayout {

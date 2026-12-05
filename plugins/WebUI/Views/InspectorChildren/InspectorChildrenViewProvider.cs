@@ -3,7 +3,6 @@ using JSC = NiL.JS.Core;
 using System;
 using System.Collections.Generic;
 using X13.Repository;
-using X13.WebUI.Helpers;
 
 namespace X13.WebUI {
   // Backs the Inspector document's "Children" tree: a live topic subtree rooted at whichever
@@ -77,16 +76,12 @@ namespace X13.WebUI {
       return controller.OpenCatalog(vid, view);
     }
 
-    // The document's own topic having a DevicePLC editor (Ext/DevicePLC on "pa0", Ext/LogramPLC on
-    // "pa1", both set via MsDevice.cs) means it may also have a direct child topic literally named "src"
-    // (MsDevice.cs sets that child's own manifest editor to "JS") holding its program source -
-    // give that one row the multi-line/auto-growing JS editor (view-row.js's "value" view)
-    // instead of the compact single-line default every other Children row gets, since PLC
-    // source is usually more than one line.
+    // Строка ребёнка, которого родитель описывает в Children с "multiline": true (MenuBuilder.ChildEntry),
+    // получает вид "value" - многострочный растущий редактор view-row.js вместо однострочного. Так тип pa0
+    // (Ext/DevicePLC) отмечает src: исходник программы обычно не в одну строку. Только панель Children.
     private static string ResolveEditorView(Topic rootTopic, Topic childTopic) {
-      if(childTopic == null || childTopic.parent != rootTopic) return null;
-      if(!string.Equals(childTopic.name, "src", StringComparison.Ordinal)) return null;
-      return string.Equals(EditorHelper.Resolve(rootTopic), "DevicePLC", StringComparison.Ordinal) ? "value" : null;
+      if(childTopic == null || childTopic == rootTopic) return null;
+      return MenuBuilder.ChildEntry(childTopic.parent, childTopic.name).AsBool("multiline", false) ? "value" : null;
     }
 
     // No Icon - see WorkspaceViewProvider.BuildWorkspaceRootRow: a synthetic header row names no

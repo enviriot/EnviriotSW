@@ -6,6 +6,8 @@ using System.Threading;
 using NUnit.Framework;
 using X13.Periphery;
 using X13.Plc;
+using X13.WebUI;
+using JSC = NiL.JS.Core;
 
 namespace X13.Tests {
   [TestFixture]
@@ -29,7 +31,7 @@ namespace X13.Tests {
       return new MsPublish(bytes, 0, bytes.Length);
     }
     [Test]
-    public void ReportsAreAcknowledgedUnsignedReadOnlyAndNeverEchoed() {
+    public void ReportsAreAcknowledgedUnsignedAndNeverEchoed() {
       var node = root.Get("/dev/availability", true);
       var gate = new Gate();
       var device = new MsDevice(new MQTT_SNPl(), node) { _gate = gate, State = State.Connected };
@@ -41,7 +43,7 @@ namespace X13.Tests {
         Tick();
         Assert.That(PlcCapabilities.ReadPins(node.GetField(PlcCapabilities.PinsField)), Is.EqualTo(mask));
         Assert.That(node.GetField(PlcCapabilities.UartsField).AsInt(-1), Is.EqualTo(254));
-        Assert.That(node.GetField("mi.MQTT-SN.mi.AvailablePins.attr").AsInt(0), Is.EqualTo(2));
+        Assert.That(node.GetField("mi").Defined, Is.False, "the report is described by the shared manifest schema, not by the device");
         Assert.That(gate.Sent.OfType<MsPubAck>().Select(a => a.retCode), Is.EqualTo(new[] { MsReturnCode.Accepted, MsReturnCode.Accepted }));
         Assert.That(gate.Sent.OfType<MsPublish>(), Is.Empty);
         Assert.That(node.children, Is.Empty);
@@ -62,12 +64,46 @@ namespace X13.Tests {
         device.ProcessInPacket(Report(0xFFD8, mask, 5, true));
         Tick();
         Assert.That(PlcCapabilities.ReadPins(node.GetField(PlcCapabilities.PinsField)), Is.EqualTo(mask), "reconnect starts a new receive history");
-        Assert.That(X13.WebUI.PlcReportFields.RejectWrite(node, PlcCapabilities.PinsField, new ByteArray(new byte[5])), Is.True);
-        Assert.That(X13.WebUI.PlcReportFields.RejectWrite(node, "MQTT-SN", JsLib.ParseJson("{}")), Is.True);
-        Assert.That(X13.WebUI.PlcReportFields.RejectWrite(node, "MQTT-SN.SleepTime", 10), Is.False);
-        Assert.That(X13.WebUI.ManifestRpcDispatcher.Execute(node, PlcCapabilities.PinsField, "delete", null).Ok, Is.False);
         Assert.That(root.Get("/dev/other", true).GetField(PlcCapabilities.PinsField).Defined, Is.False);
       } finally { device.Stop(); }
+    }
+
+    /// <summary>Модель и отчёты устройства в Inspector только для чтения и не удаляются; обычное поле MQTT-SN правится.</summary>
+    /// <remarks>Защита от случайного нажатия задана данными - attr 3 в разделе MQTT-SN общей схемы манифеста.</remarks>
+    [Test]
+    public void Reports_AreReadOnlyInTheManifestPane() {
+      MQTT_SNPl.DeclareManifestSchema();
+      var node = root.Get("/dev/reports", true);
+      node.SetField(MQTT_SNPl.FLD_MODEL, "E1S10.400");
+      node.SetField(PlcCapabilities.PinsField, new ByteArray(new byte[5]));
+      node.SetField(PlcCapabilities.UartsField, 1);
+      node.SetField("MQTT-SN.SupressInputs", new ByteArray(new byte[1]));
+      node.SetField("MQTT-SN.SleepTime", 10);
+      Tick();
+      var sent = new List<JSC.JSObject>();
+      using(var manifest = new ManifestTreeController(sent.Add, new ViewTargetRegistry(), node, "inspmanifest")) {
+        manifest.Expand("inspmanifest#/dev/reports#MQTT-SN", true);
+        using(Assert.EnterMultipleScope()) {
+          foreach(string field in new[] { "model", "AvailablePins", "AvailableUarts", "SupressInputs" }) {
+            string vid = "inspmanifest#/dev/reports#MQTT-SN." + field;
+            Assert.That(Row(sent, vid).AsBool("readonly", false), Is.True, field);
+            Assert.That(DeleteEnabled(manifest, vid), Is.False, field);
+          }
+          Assert.That(Row(sent, "inspmanifest#/dev/reports#MQTT-SN.SleepTime").AsBool("readonly", false), Is.False);
+          Assert.That(DeleteEnabled(manifest, "inspmanifest#/dev/reports#MQTT-SN.SleepTime"), Is.True);
+          Assert.That(ManifestRpcDispatcher.Execute(node, PlcCapabilities.PinsField, "delete", null).ErrorCode, Is.EqualTo("delete_target_required"));
+        }
+      }
+    }
+
+    private static JSC.JSObject Row(List<JSC.JSObject> sent, string vid) {
+      return sent.Last(r => r.AsString("vid", null) == vid);
+    }
+
+    private static bool DeleteEnabled(ManifestTreeController manifest, string vid) {
+      List<MenuItemDto> items;
+      Assert.That(manifest.BuildMenu(vid, out items).Ok, Is.True, vid);
+      return items.Single(i => i.Cmd == "delete").Enabled;
     }
     [Test]
     public void ScannerRecordsUseExistingInfoReceivePath() {

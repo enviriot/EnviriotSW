@@ -11,12 +11,12 @@ using System.Threading;
 using System.Net;
 using System.IO;
 using NiL.JS.Extensions;
-using System.Threading.Tasks;
 
 namespace X13 {
-  /// <summary>Движок скриптов: глобальный контекст NiL.JS, таймеры, XMLHttpRequest, доступ к архиву и объявление config-топиков.</summary>
-  /// <remarks>Контекст привязан к потоку, поэтому ActivateEngineOnThisThread зовётся первойстрокой движкового потока: 
-  /// функция захватывает контекст в момент компиляции, и без этого скрипт нашёл бы setTimeout и Arch неопределёнными, не упав. 
+  /// <summary>Движок скриптов: глобальный контекст NiL.JS, таймеры, XMLHttpRequest, точка поставщика архива и объявление config-топиков.</summary>
+  /// <remarks>Контекст привязан к потоку, поэтому ActivateEngineOnThisThread зовётся первойстрокой движкового потока:
+  /// функция захватывает контекст в момент компиляции, и без этого скрипт нашёл бы setTimeout и Arch неопределёнными, не упав.
+  /// Плагины дополняют этот контекст своими объектами.
   /// Пользовательский JS исполняется только на этом потоке.</remarks>
   public static class JsExtLib {
     public static readonly JSC.GlobalContext Context;
@@ -37,9 +37,6 @@ namespace X13 {
       var fs = JSC.JSObject.CreateObject();
       fs["AppendText"] = Context.ProxyValue(new Action<string, string>(AppendFile));
       Context.DefineVariable("File").Assign(fs);
-      var arch= JSC.JSObject.CreateObject();
-      arch["Query"] = Context.ProxyValue(new Func<JSC.JSValue, JSC.JSValue, int, JSC.JSValue, Task<JSL.Array>>(AQueryJS));
-      Context.DefineVariable("Arch").Assign(arch);
     }
 
     /// <summary>Назначает вызывающий поток владельцем движка скриптов.</summary>
@@ -506,33 +503,9 @@ namespace X13 {
     #endregion Configuration
 
     #region AQuery
+    /// <summary>Общий поставщик истории для WebUI: устанавливает Archivist при запуске, null — архива нет.</summary>
+    /// <remarks>JavaScript сюда не обращается: Arch.Query объявляет и обслуживает сам Archivist.</remarks>
     public static Func<string[], DateTime, int, DateTime, JSL.Array> AQuery { get; set; }
-    private static Task<JSL.Array> AQueryJS(JSC.JSValue topicsJS, JSC.JSValue beginJS, int count, JSC.JSValue endJS) {
-      var query = AQuery;
-      if(query == null) {  // поставщик архива не зарегистрирован, то есть Archivist отключён
-        throw new InvalidOperationException("Arch.Query - no archive provider available");
-      }
-      if(topicsJS == null || !topicsJS.Defined) {
-        throw new ArgumentException("Arch.Query(topics, begin, count, end) - topics is required");
-      }
-      string[] topics;
-      if(topicsJS.Is<string>()) {
-        topics = new string[1];
-        topics[0] = topicsJS.AsString(null);
-      } else {
-        topics = topicsJS.Select(kv => kv.Value.AsString(null)).ToArray();
-        if(topics.Any(z => string.IsNullOrEmpty(z))) {
-          throw new ArgumentException("Arch.Query(topics, begin, count, end) - every topic must be a non-empty string");
-        }
-      }
-      if(!(beginJS != null && beginJS.Value is JSL.Date beginDate)) {
-        throw new ArgumentException("Arch.Query(topics, begin, count, end) - begin must be a Date");
-      }
-      DateTime begin = beginDate.ToDateTime();
-      DateTime end = (endJS!=null && endJS.Is(JSC.JSValueType.Date))?(endJS.Value as JSL.Date).ToDateTime():DateTime.MinValue;
-      //Log.Debug("AQuery([{0}], {1:HHmmss}, {2}, {3:HHmmss})", string.Join(", ", topics), begin, count, end);
-      return Task.Run(() => query(topics, begin, count, end));
-    }
     #endregion AQuery
   }
 }

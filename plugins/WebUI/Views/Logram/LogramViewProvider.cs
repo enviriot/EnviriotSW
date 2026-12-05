@@ -121,6 +121,10 @@ namespace X13.WebUI {
     // including its Required-attribute delete guard - no need to duplicate that here.
     public override ViewOpResult ExecuteRpc(string vid, string cmd, JSC.JSValue args) {
       string topicPath = VidHelper.GetTopicPath(vid);
+      // Раньше общей проверки: топика параметра может ещё не быть, его создаёт сама запись.
+      if(string.Equals(cmd, LogramPaletteBuilder.SetParameterCmd, StringComparison.Ordinal)) {
+        return ExecuteSetParameter(topicPath, args);
+      }
       Topic topic = Topic.root.Get(topicPath, false);
       if(topic == null) {
         return ViewOpResult.Error("topic_not_found", "Topic not found: " + topicPath);
@@ -163,6 +167,45 @@ namespace X13.WebUI {
         return ExecuteAddVariable(topic, args);
       }
       return TopicRpcDispatcher.Execute(topic, cmd, args);
+    }
+
+    // Параметр - ребёнок блока этой диаграммы, объявленный описанием типа (LogramParameters).
+    // Путь разбирается без поиска самого ребёнка: строка параметра есть и у отсутствующего топика.
+    private static bool TryResolveParameter(string topicPath, out Topic block, out LogramParameter parameter) {
+      block = null;
+      parameter = null;
+      int slash = string.IsNullOrEmpty(topicPath) ? -1 : topicPath.LastIndexOf('/');
+      if(slash <= 0) return false;
+      string name = topicPath.Substring(slash + 1);
+      if(!Topic.IsValidName(name)) return false;
+      block = Topic.root.Get(topicPath.Substring(0, slash), false);
+      if(block == null || !IsDiagram(block.parent)) return false;
+      parameter = LogramParameters.Of(block).Find(name);
+      return parameter != null;
+    }
+
+    // Текст разбирается здесь, по виду параметра, а не клиентом: показ и разбор времени зависят от
+    // часов сервера, а одна точка разбора не даёт клиентам записать значение не того типа.
+    private ViewOpResult ExecuteSetParameter(string topicPath, JSC.JSValue args) {
+      Topic block;
+      LogramParameter parameter;
+      if(!TryResolveParameter(topicPath, out block, out parameter)) {
+        return ViewOpResult.Error("view_target_not_found", "Not a Logram block parameter: " + (topicPath ?? "<null>"));
+      }
+      LogramParameterValue current = LogramParameters.Describe(block, parameter);
+      if(!current.Editable) {
+        return ViewOpResult.Error("logram_parameter_readonly", parameter.Name + ": " + current.Reason);
+      }
+      JSC.JSValue value;
+      string error;
+      JSC.JSValue state = current.Topic == null ? JSC.JSValue.NotExists : current.Topic.GetState();
+      if(!LogramParameters.TryParse(current.Kind, args.AsString("text", null), state, out value, out error)) {
+        return ViewOpResult.Error("logram_parameter_invalid", parameter.Name + ": " + error);
+      }
+      Topic prim = _prim == null ? null : _prim();
+      if(current.Topic == null) CreateChild(block, parameter.Name, parameter.Template, value, prim);
+      else current.Topic.SetState(value, prim);
+      return ViewOpResult.Success();
     }
 
     // Mirrors ES's drop-to-create (ES/Logram/LogramView.cs LogramView_Drop): resolve
@@ -278,28 +321,47 @@ namespace X13.WebUI {
         int attr = entry.Value.AsInt("manifest.attr", 0);
         if((attr & (int)Topic.Attribute.Required) == 0) continue;
         JSC.JSValue childState = entry.Value.Field("default");
-        JSC.JSValue childManifest = entry.Value.Field("manifest");
-        Topic child = Topic.Declare(parent, entry.Key);
-        Topic.Fill(
-          child,
-          childState != null && childState.Defined ? JsLib.Clone(childState) : JSC.JSValue.Null,
-          childManifest != null && childManifest.Defined ? JsLib.Clone(childManifest) : null,
-          null);
+        CreateChild(parent, entry.Key, entry.Value, childState != null && childState.Defined ? JsLib.Clone(childState) : JSC.JSValue.Null, null);
       }
+    }
+
+    // Создаёт ребёнка по записи Children.<имя> описания: state - начальное значение, manifest - из шаблона.
+    private static void CreateChild(Topic parent, string name, JSC.JSValue template, JSC.JSValue state, Topic prim) {
+      JSC.JSValue childManifest = template.Field("manifest");
+      Topic child = Topic.Declare(parent, name);
+      Topic.Fill(child, state, childManifest != null && childManifest.Defined ? JsLib.Clone(childManifest) : null, prim);
     }
 
     // Right-click asks for this, on the canvas background (vid is the diagram's own
     // root, e.g. "logram#/Test/L1"), an existing block/variable (vid is that
-    // element's own vid, e.g. "logram#/Test/L1/A01") or one of a block's pins (vid
-    // is the pin's own vid, e.g. "logram#/Test/L1/A01/Q") - see logram-document.js's
-    // #onCanvasContextMenu/#onElementContextMenu/#onPinContextMenu. The root gets the
-    // "Add block" registry menu (cmd:"add-block:<Timer/Oscillator>"); a pin gets
-    // Open/Show in Workspace/Trace/Delete (LogramPaletteBuilder.BuildPinMenu); any
-    // other element gets Delete + "Add pin" for whichever declared pins aren't
-    // already there.
+    // element's own vid, e.g. "logram#/Test/L1/A01"), one of a block's pins (vid
+    // is the pin's own vid, e.g. "logram#/Test/L1/A01/Q"), one of a variable's two dots
+    // (the variable's vid with field in/out, e.g. "logram#/Test/L1/v1#in") or a parameter
+    // row (the parameter topic's vid) - see logram-document.js #onSurfaceContextMenu. The
+    // root gets the "Add block" registry menu (cmd:"add-block:<Timer/Oscillator>"); every
+    // other target starts with the toolbar Open/Show in Workspace/Copy path/Delete, with Trace
+    // only for pins (LogramPaletteBuilder.Toolbar), and a block adds "Add pin" items below it.
     public override ViewOpResult BuildMenu(string vid, out List<MenuItemDto> items) {
       items = null;
       string topicPath = VidHelper.GetTopicPath(vid);
+      // Точка переменной: vid переменной с полем in/out. Сама переменная - тот же топик, поэтому
+      // trace и delete по такому vid (ExecuteRpc берёт только путь топика) применяются к ней.
+      string pinSide = VidHelper.GetFieldPath(vid);
+      if(!string.IsNullOrEmpty(pinSide)) {
+        Topic variable = Topic.root.Get(topicPath, false);
+        bool input = pinSide == LogramPaletteBuilder.VariableInput;
+        if(variable == null || !IsDiagram(variable.parent) || LogramPaletteBuilder.IsBlock(variable) || !input && pinSide != LogramPaletteBuilder.VariableOutput) {
+          return ViewOpResult.Error("view_target_not_found", "Not a Logram variable pin: " + vid);
+        }
+        items = LogramPaletteBuilder.BuildVariablePinMenu(variable, input);
+        return ViewOpResult.Success();
+      }
+      Topic block;
+      LogramParameter parameter;
+      if(TryResolveParameter(topicPath, out block, out parameter)) {
+        items = LogramPaletteBuilder.BuildParameterMenu(block, parameter);
+        return ViewOpResult.Success();
+      }
       Topic topic = Topic.root.Get(topicPath, false);
       if(topic == null) {
         return ViewOpResult.Error("topic_not_found", "Topic not found: " + topicPath);

@@ -794,6 +794,10 @@ namespace X13.DevicePLC {
       case "Today":         //  (year[0..99]<<24) | (month[1..12]<<16) | (day[1..31]<<8) | (dayOfWeek[1-понедельник..7-воскресенье])
         m = Merker.Api(10, EP_ValType.Int);
         break;
+      case "StayAwake":     // void StayAwake(ms): не засыпать ещё ms мс от вызова; повтор продлевает, но не укорачивает
+        m = Merker.Api(11, null, EP_ValType.Int);
+        only = EP_Target.EspNode;
+        break;
       case "UartInit":  // void UartInit(port, speed); на EspNode порт открывает ConfigPin
         m = Merker.Api(20, null, EP_ValType.Int, EP_ValType.Int);
         only = EP_Target.X13;

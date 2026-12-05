@@ -555,7 +555,114 @@ namespace X13.Tests {
       using(Assert.EnterMultipleScope()) {
         Assert.That(ins, Is.EqualTo(new[] { "hide-in:A", "hide-in:B", "show-in:C", "show-in:D", "show-in:E", "show-in:F", "show-in:G", "show-in:H" }));
         Assert.That(outs, Is.EqualTo(new[] { "hide-out:Q" }), "Add output - только у Func");
-        Assert.That(menu.Any(i => i.Cmd == "delete"), Is.True);
+        Assert.That(Flatten(menu).Any(i => i.Cmd == "delete"), Is.True);
+      }
+    }
+
+    /// <summary>Меню элементов LPLC начинается со строки иконок, как в Logram.</summary>
+    /// <remarks>Pin блока - не топик, поэтому его Delete прячет pin (тот же hide), а навигацию клиент ведёт к
+    /// блоку. Trace есть у выхода и аппаратного Pin, Disconnect - у входа, переменной и Pin с входом.</remarks>
+    [Test]
+    public void Menu_ElementsStartWithTheLogramToolbar() {
+      DeviceType(DevicePlcDeviceTests.Stm);
+      AssertOk(Rpc(Pa1, "add-pin:OUT:PA5"));
+      var expected = new Dictionary<string, string[]> {
+        { Pa1 + "/A1", new[] { "open", "show-in-workspace", "copy-path", "delete" } },
+        { Pa1 + "/A1/in.B", new[] { "open", "show-in-workspace", "copy-path", "unbind", "delete" } },
+        { Pa1 + "/A1/out.Q", new[] { "open", "show-in-workspace", "copy-path", "trace", "delete" } },
+        { Dev + "/M1", new[] { "open", "show-in-workspace", "copy-path", "unbind", "delete" } },
+        { Pa1 + "/OUT_PA5", new[] { "open", "show-in-workspace", "copy-path", "trace", "unbind", "delete" } },
+      };
+      foreach(var e in expected) {
+        List<MenuItemDto> menu = Menu(e.Key);
+        Assert.That(menu[0].Kind, Is.EqualTo(MenuItemKind.Toolbar), e.Key);
+        Assert.That(menu[0].Children.Select(i => i.Cmd), Is.EqualTo(e.Value), e.Key);
+        Assert.That(menu.Skip(1).Any(i => i.Cmd == "delete" || i.Cmd == "hide" || i.Cmd == "unbind" || i.Cmd == "trace"), Is.False, e.Key);
+      }
+      AssertOk(Rpc(Pa1 + "/A1/in.B", "delete"));
+      Assert.That(_a1.GetField("LPLC.in").Field("B").Defined, Is.False, "Delete на pin-е блока прячет его");
+    }
+
+    /// <summary>Copy path pin-а - путь поля манифеста блока; Show in Workspace входа ведёт к переменной или
+    /// аппаратному Pin, с которым он связан.</summary>
+    /// <remarks>Выход другого блока виден на схеме по проводу, у константы и пустого входа источника нет - там
+    /// args нет вовсе, и клиент показывает блок по vid. Сама переменная и Pin показывают себя.</remarks>
+    [Test]
+    public void Menu_PinCopiesItsFieldPathAndRevealsItsSource() {
+      DeviceType(DevicePlcDeviceTests.Stm);
+      Block("ANALOG_PA0", LplcModel.PinType, "{'pos':{'top':5,'left':0},'args':{'pin':'PA0','mode':'ANALOG'},'out':{'value':true}}");
+      _f1.SetField("LPLC.in.B", "ANALOG_PA0.value");
+      Tick();
+      using(Assert.EnterMultipleScope()) {
+        Assert.That(PathOf(Menu(Pa1 + "/A1/in.A"), "copy-path"), Is.EqualTo(Pa1 + "/A1/#LPLC.in.A"));
+        Assert.That(PathOf(Menu(Pa1 + "/A1/out.Q"), "copy-path"), Is.EqualTo(Pa1 + "/A1/#LPLC.out.Q"));
+        Assert.That(PathOf(Menu(Pa1 + "/A1"), "copy-path"), Is.Null);
+        Assert.That(PathOf(Menu(Pa1 + "/A1/in.A"), "show-in-workspace"), Is.EqualTo(Dev + "/M1"), "переменная");
+        Assert.That(PathOf(Menu(Pa1 + "/F1/in.B"), "show-in-workspace"), Is.EqualTo(Pa1 + "/ANALOG_PA0"), "аппаратный Pin");
+        Assert.That(PathOf(Menu(Pa1 + "/F1/in.A"), "show-in-workspace"), Is.Null, "выход блока");
+        Assert.That(PathOf(Menu(Pa1 + "/A1/in.B"), "show-in-workspace"), Is.Null, "константа");
+        Assert.That(PathOf(Menu(Pa1 + "/A1/out.Q"), "show-in-workspace"), Is.Null);
+        Assert.That(PathOf(Menu(Dev + "/M1"), "show-in-workspace"), Is.Null);
+      }
+      _f1.SetField("LPLC.in.B", "Nope");
+      Tick();
+      Assert.That(PathOf(Menu(Pa1 + "/F1/in.B"), "show-in-workspace"), Is.Null, "несуществующий источник - сам блок");
+    }
+
+    /// <summary>Точки переменной и Pin - их pin-ы, как в Logram: Show in Workspace входа ведёт к источнику.</summary>
+    /// <remarks>Источник - связь LPLC.in.x по правилу входа блока, а без неё - внешний топик из Logram.bind: его
+    /// ставит перетаскивание переменной устройства в Logram, и провода к нему на схеме LPLC нет. Тело и выход
+    /// показывают сам элемент; Disconnect - только у входа; команды точки относятся к самой переменной.</remarks>
+    [Test]
+    public void Menu_VariableInputPointRevealsItsSource() {
+      DeviceType(DevicePlcDeviceTests.Stm);
+      Block("OUT_PA5", LplcModel.PinType, "{'pos':{'top':5,'left':20},'args':{'pin':'PA5','mode':'OUT'},'in':{'x':'M2'},'out':{'value':true}}");
+      Topic outside = root.Get("/Test/L1/LED");
+      _m2.SetField("Logram.bind", Str(outside.path));
+      Tick();
+      using(Assert.EnterMultipleScope()) {
+        Assert.That(PathOf(Menu(Dev + "/M2#in"), "show-in-workspace"), Is.EqualTo(outside.path), "внешний источник Logram.bind");
+        Assert.That(PathOf(Menu(Dev + "/M2#out"), "show-in-workspace"), Is.Null);
+        Assert.That(PathOf(Menu(Dev + "/M2"), "show-in-workspace"), Is.Null, "тело показывает себя");
+        Assert.That(PathOf(Menu(Dev + "/M1#in"), "show-in-workspace"), Is.Null, "выход блока виден по проводу");
+        Assert.That(PathOf(Menu(Pa1 + "/OUT_PA5#in"), "show-in-workspace"), Is.EqualTo(Dev + "/M2"), "вход Pin от переменной");
+        Assert.That(Menu(Dev + "/M1#in")[0].Children.Any(i => i.Cmd == "unbind"), Is.True);
+        Assert.That(Menu(Dev + "/M1#out")[0].Children.Any(i => i.Cmd == "unbind"), Is.False, "провод кончается на входе");
+        Assert.That(LplcModel.Resolve(Vid(Pa1 + "/A1#in")), Is.Null, "у блока точек-полей нет");
+        Assert.That(LplcModel.Resolve(Vid(Dev + "/M1#x")), Is.Null);
+      }
+      AssertOk(Rpc(Dev + "/M1#in", "unbind"));
+      Assert.That(LplcModel.IsConnected(_m1.GetField(LplcModel.VarInputField)), Is.False);
+    }
+
+    /// <summary>Внешняя привязка Logram.bind переменной видна на схеме и снимается Disconnect, как в Logram.</summary>
+    /// <remarks>Провода к внешнему источнику нет: строка несёт его vid без sourceLocal, и клиент рисует вход
+    /// прямоугольником. Disconnect доступен и у входной точки, и у тела переменной. У аппаратного Pin Logram.bind
+    /// не учитывается: Pin - не переменная устройства, данные в устройство через него не идут.</remarks>
+    [Test]
+    public void OutsideBind_IsShownAndDisconnected() {
+      DeviceType(DevicePlcDeviceTests.Stm);
+      Topic pin = Block("OUT_PA5", LplcModel.PinType, "{'pos':{'top':5,'left':20},'args':{'pin':'PA5','mode':'OUT'},'in':{'x':''},'out':{'value':true}}");
+      Topic outside = root.Get("/Test/L1/LED");
+      _m2.SetField("Logram.bind", Str(outside.path));
+      pin.SetField("Logram.bind", Str(outside.path));
+      Tick();
+      Open();
+      using(Assert.EnterMultipleScope()) {
+        Assert.That(Text(Updated(Vid(Dev + "/M2")), "sourceVid"), Is.EqualTo(Vid(outside.path)));
+        Assert.That(Flag(Updated(Vid(Dev + "/M2")), "sourceLocal"), Is.False);
+        Assert.That(Item(Menu(Dev + "/M2#in"), "unbind").Enabled, Is.True);
+        Assert.That(Item(Menu(Dev + "/M2"), "unbind").Enabled, Is.True);
+        Assert.That(Text(Updated(Vid(pin.path)), "sourceVid"), Is.Empty, "Pin");
+        Assert.That(Item(Menu(pin.path + "#in"), "unbind").Enabled, Is.False, "Pin");
+        Assert.That(PathOf(Menu(pin.path + "#in"), "show-in-workspace"), Is.Null, "Pin");
+      }
+      _sent.Clear();
+      AssertOk(Rpc(Dev + "/M2#in", "unbind"));
+      using(Assert.EnterMultipleScope()) {
+        Assert.That(LplcModel.IsBoundOutside(_m2), Is.False);
+        Assert.That(Text(Updated(Vid(Dev + "/M2")), "sourceVid"), Is.Empty, "без связи - обычная точка");
+        Assert.That(Item(Menu(Dev + "/M2"), "unbind").Enabled, Is.False);
       }
     }
 
@@ -566,6 +673,7 @@ namespace X13.Tests {
     }
 
     /// <summary>Disconnect доступен только подключённому: константа - тоже подключение, "" - нет.</summary>
+    /// <remarks>Подсказка у кнопки одна во всех меню: "Not connected" путал там, где вход питает внешний Logram.bind.</remarks>
     [Test]
     public void Menu_DisconnectNeedsAConnection() {
       using(Assert.EnterMultipleScope()) {
@@ -573,6 +681,8 @@ namespace X13.Tests {
         Assert.That(Item(Menu(Dev + "/M2"), "unbind").Enabled, Is.False);
         Assert.That(Item(Menu(Pa1 + "/A1/in.B"), "unbind").Enabled, Is.True, "константа");
         Assert.That(Item(Menu(Pa1 + "/F1/in.B"), "unbind").Enabled, Is.False, "\"\"");
+        Assert.That(new[] { Dev + "/M1", Dev + "/M2", Pa1 + "/A1/in.B", Pa1 + "/F1/in.B" }.Select(p => Item(Menu(p), "unbind").Hint).Distinct(),
+          Is.EqualTo(new[] { LogramPaletteBuilder.DisconnectButton(false).Hint }));
       }
     }
 
@@ -870,7 +980,7 @@ namespace X13.Tests {
         Assert.That(Rpc(Pa1 + "/ANALOG_PA0", "bind", "{'source':'" + Vid(Pa1 + "/A1/out.Q") + "'}").ErrorCode, Is.EqualTo("bind_target_invalid"));
         Assert.That(menu.Any(i => i.Text == "Inputs" || i.Text == "Outputs"), Is.False);
         Assert.That(Item(menu, "unbind").Enabled, Is.True);
-        Assert.That(menu.Any(i => i.Cmd == "delete"), Is.True);
+        Assert.That(Flatten(menu).Any(i => i.Cmd == "delete"), Is.True);
       }
       AssertOk(Rpc(Pa1 + "/OUT_PA5", "unbind"));
       AssertOk(Rpc(Pa1 + "/ANALOG_PA0", "delete"));
@@ -880,35 +990,51 @@ namespace X13.Tests {
       }
     }
 
-    [TestCase(null)]
-    [TestCase(false)]
-    [TestCase(true)]
-    public void Snapshot_CanvasCarriesPlcStateAndNullableComparison(bool? modified) {
-      _pa1.SetState(2);
+    /// <summary>Кнопки холста - из Action типа: Build/Run нажаты по LPLC.modified, Start/Stop - по State.</summary>
+    /// <remarks>Цвет Build/Run задан в Action, у Start/Stop его нет - берётся вариант Enum/PlcStatus пресета DevicePLC.
+    /// Неизвестное сравнение (поля нет) кнопки не нажимает, как и false.</remarks>
+    [TestCase(null, 2)]
+    [TestCase(false, 1)]
+    [TestCase(true, 0)]
+    public void Snapshot_CanvasCarriesTheTypeButtons(bool? modified, int state) {
+      _pa1.SetState(state);
       if(modified.HasValue) _pa1.SetField("LPLC.modified", modified.Value);
       Tick();
       Open();
       var canvas = Added(Vid(Pa1));
-      Assert.That((int)canvas["value"], Is.EqualTo(2));
-      if(modified.HasValue) {
-        Assert.That(canvas["plcModified"].ValueType, Is.EqualTo(JSC.JSValueType.Boolean));
-        Assert.That((bool)canvas["plcModified"], Is.EqualTo(modified.Value));
+      using(Assert.EnterMultipleScope()) {
+        Assert.That((int)canvas["value"], Is.EqualTo(state));
+        Assert.That(canvas.Field("buttons").Select(b => b.Value.AsString("group", null) + ":" + b.Value.AsString("text", null)),
+          Is.EqualTo(new[] { "Program:Build program", "Program:Run", "PLC:Start PLC", "PLC:Stop PLC" }));
+        Assert.That(Button(canvas, "Build").AsString("icon", null), Is.EqualTo("/ide/icons/plc_build.svg"));
+        Assert.That(Pressed(canvas, "Build"), Is.EqualTo(modified == true));
+        Assert.That(Pressed(canvas, "Run"), Is.EqualTo(modified == true));
+        Assert.That(Pressed(canvas, "Start"), Is.EqualTo(state == 1));
+        Assert.That(Pressed(canvas, "Stop"), Is.EqualTo(state == 2));
+        Assert.That(Button(canvas, "Build").AsString("color", null), Is.EqualTo(modified == true ? "#8080ff" : null));
+        Assert.That(Button(canvas, "Start").AsString("color", null), Is.EqualTo(state == 1 ? "#2f7d20" : null));
+        Assert.That(Button(canvas, "Stop").AsString("color", null), Is.EqualTo(state == 2 ? "#b91c1c" : null));
       }
-      else Assert.That(canvas["plcModified"].IsNull, Is.True);
     }
 
     [Test]
     public void Change_PlcStatusResendsOnlyTheCanvas() {
       Open();
       Tick();
-      foreach(JSC.JSValue modified in new[] { (JSC.JSValue)false, true, JSC.JSValue.Null }) {
+      JSC.JSValue[] values = { true, false, true, JSC.JSValue.Null };
+      bool[] pressed = { true, false, true, false };
+      for(int i = 0; i < values.Length; i++) {
         _sent.Clear();
-        _pa1.SetField("LPLC.modified", modified);
+        _pa1.SetField("LPLC.modified", values[i]);
         Tick();
         Assert.That(_sent, Has.Count.EqualTo(1));
         Assert.That(Text(_sent[0], "vid"), Is.EqualTo(Vid(Pa1)));
-        Assert.That(JsLib.Stringify(_sent[0]["plcModified"]), Is.EqualTo(JsLib.Stringify(modified)));
+        Assert.That(Pressed(_sent[0], "Build"), Is.EqualTo(pressed[i]));
       }
+      _sent.Clear();
+      _pa1.SetField("LPLC.modified", false);
+      Tick();
+      Assert.That(_sent, Is.Empty, "неизвестное сравнение и false кнопки одинаково не нажимают");
       _sent.Clear();
       _pa1.SetState(1);
       Tick();
@@ -920,6 +1046,25 @@ namespace X13.Tests {
       _pa1.SetField("LPLC.loaded", "confirmed");
       Tick();
       Assert.That(_sent, Is.Empty, "source/loaded changes are represented by the backend comparison, not raw UI guesses");
+    }
+
+    /// <summary>Действия типа с onOpen сервер вызывает при открытии программы, прочие - нет.</summary>
+    /// <remarks>У Ext/LogramPLC так помечен Build: прежде его при открытии вызывал браузер.</remarks>
+    [Test]
+    public void Open_RunsTheActionsMarkedOnOpen() {
+      JSC.JSValue build;
+      Assert.That(MenuBuilder.ResolveActionDescriptor(_pa1, "MQTT_SN.PLC.Build", out build), Is.True);
+      Assert.That(build.AsBool("onOpen", false), Is.True);
+
+      string onOpen = "Test.Lplc." + System.Guid.NewGuid().ToString("N");
+      string other = onOpen + ".Other";
+      root.Get("/$YS/TYPES/Ext/LogramPLC", false).SetState(Json("{'Action':[{'name':'" + onOpen + "','onOpen':true},{'name':'" + other + "'}]}"));
+      Tick();
+      var calls = new List<string>();
+      RPC.Register(onOpen, (t, a) => calls.Add(onOpen + "@" + t.path));
+      RPC.Register(other, (t, a) => calls.Add(other));
+      AssertOk(_provider.Open(Vid(Pa1), LplcModel.ViewName));
+      Assert.That(calls, Is.EqualTo(new[] { onOpen + "@" + Pa1 }));
     }
 
     [TestCase("Build")]
@@ -1475,7 +1620,7 @@ namespace X13.Tests {
       var row = ConfigRow(Added(Vid(path)), "Address");
       Assert.That(row.AsString("text", null), Is.EqualTo("0x76"));
       Assert.That(row.Field("value").IsNumber, Is.True);
-      var choices = Menu(path + "/args.Address");
+      var choices = RowChoices(path + "/args.Address");
       Assert.That(choices.Select(c => c.Text), Is.EqualTo(new[] { "0x76", "0x77" }));
       Assert.That(choices[0].Checked, Is.True);
       Assert.That(choices[1].Args.Field("value").IsNumber, Is.True);
@@ -1493,6 +1638,41 @@ namespace X13.Tests {
       Assert.That(result.Problems.Any(p => p.Element != null && p.Element.Name == "Sensor" && p.Message.Contains("Address")), Is.True);
     }
 
+    /// <summary>Меню строки аргумента начинается со строки иконок, как у строки параметра Logram.</summary>
+    /// <remarks>Аргумент - поле манифеста блока, поэтому навигация ведёт к блоку (её выполняет клиент), а Delete
+    /// - это set-arg {unset}: очищает необязательный аргумент и недоступен для обязательного и для пустого.
+    /// Пункт Unset из списка под иконками ушёл в Delete, но в подменю Constructor блока остался.</remarks>
+    [Test]
+    public void ConstructorRowMenuStartsWithToolbarAndDeleteClearsAnOptionalArgument() {
+      DeviceType(LplcTwiTests.DeviceDescription);
+      var type = root.Get("/$YS/TYPES/LPLC/OptionFixture", true);
+      var state = Json("{'LPLC':{'args':['Address'],'in':[],'src':'class Sensor { constructor(Address) {} Tick() {} }'},'manifest':{'type':'LPLC/OptionFixture','LPLC':{'in':{},'out':{}}}}");
+      state = JsLib.SetField(state, "mi.LPLC.mi.args.mi.Address", Json("{'cdr':1,'default':118,'choices':{'provider':'list','values':[118,119]}}"));
+      state = JsLib.SetField(state, "mi.LPLC.mi.args.mi.Gain", Json("{'cdr':2,'choices':{'provider':'list','values':[1,2]}}"));
+      type.SetState(state);
+      Tick();
+      AssertOk(Rpc(Pa1, "add-block:LPLC/OptionFixture", "{'name':'Opt'}"));
+      string path = Pa1 + "/Opt";
+      var block = _pa1.Get("Opt", false);
+
+      MenuItemDto required = Menu(path + "/args.Address")[0];
+      Assert.That(required.Kind, Is.EqualTo(MenuItemKind.Toolbar));
+      Assert.That(required.Children.Select(i => i.Text), Is.EqualTo(new[] { "Open", "Show in Workspace", "Copy path", "Delete" }));
+      Assert.That(required.Children.Last().Enabled, Is.False, "a required argument cannot be cleared");
+      Assert.That(PathOf(required.Children, "copy-path"), Is.EqualTo(path + "/#LPLC.args.Address"));
+      Assert.That(PathOf(required.Children, "open"), Is.Null, "Open goes to the block, by the vid");
+
+      Assert.That(Menu(path + "/args.Gain")[0].Children.Last().Enabled, Is.False, "nothing to clear yet");
+      Assert.That(RowChoices(path + "/args.Gain").Any(i => i.Text == "Unset"), Is.False);
+      AssertOk(SetArg(path + "/args.Gain", "Gain", "2"));
+      MenuItemDto delete = Menu(path + "/args.Gain")[0].Children.Last();
+      Assert.That(delete.Enabled, Is.True);
+      Assert.That(delete.Cmd, Is.EqualTo("set-arg"));
+      AssertOk(Rpc(path + "/args.Gain", delete.Cmd, JsLib.Stringify(delete.Args)));
+      Assert.That(block.GetField("LPLC.args.Gain").IsNullOrUndefined(), Is.True);
+      Assert.That(ArgItem(Menu(path), "Gain", "Unset").Checked, Is.True, "the block's Constructor submenu keeps Unset");
+    }
+
     [Test]
     public void MaskAndProviderChangesRefreshChoicesWithoutChangingSavedValues() {
       DeviceType(LplcTwiTests.DeviceDescription);
@@ -1500,19 +1680,19 @@ namespace X13.Tests {
       AssertOk(Rpc(Pa1, "add-block:LPLC/TWI/SCAN_BUS", "{'name':'Scan'}"));
       Open();
       string path = Pa1 + "/Scan";
-      Assert.That(Menu(path + "/args.TwiNr").Count, Is.EqualTo(1));
+      Assert.That(RowChoices(path + "/args.TwiNr").Count, Is.EqualTo(1));
       _dev.SetField(X13.Plc.PlcCapabilities.PinsField, new ByteArray(new byte[5]));
       Tick();
-      Assert.That(Menu(path + "/args.TwiNr"), Is.Empty);
+      Assert.That(RowChoices(path + "/args.TwiNr"), Is.Empty);
       Assert.That(ConfigRow(Added(Vid(path)), "TwiNr").Field("error").Defined, Is.True);
       Assert.That(_pa1.Get("Scan", false).GetField("LPLC.args.TwiNr").AsInt(-1), Is.Zero);
       Assert.That(SetArg(Pa1 + "/TWI0", "SdaPin", "21").Ok, Is.False);
       _dev.SetField(X13.Plc.PlcCapabilities.PinsField, JSC.JSValue.Null);
       Tick();
-      Assert.That(Menu(path + "/args.TwiNr").Count, Is.EqualTo(1));
+      Assert.That(RowChoices(path + "/args.TwiNr").Count, Is.EqualTo(1));
       _pa1.Get("TWI0", false).Remove();
       Tick();
-      Assert.That(Menu(path + "/args.TwiNr"), Is.Empty);
+      Assert.That(RowChoices(path + "/args.TwiNr"), Is.Empty);
       Assert.That(ConfigRow(Added(Vid(path)), "TwiNr").Field("error").Defined, Is.True);
     }
 
@@ -1560,8 +1740,19 @@ namespace X13.Tests {
       AssertOk(_provider.BuildMenu(Vid(path), out items));
       return items;
     }
+    /// <summary>Выбор значения в меню строки аргумента - всё, что ниже строки иконок.</summary>
+    private List<MenuItemDto> RowChoices(string path) {
+      List<MenuItemDto> items = Menu(path);
+      Assert.That(items[0].Kind, Is.EqualTo(MenuItemKind.Toolbar));
+      return items.Skip(1).ToList();
+    }
     private static MenuItemDto Item(List<MenuItemDto> menu, string cmd) {
       return Flatten(menu).Single(i => i.Cmd == cmd);
+    }
+    /// <summary>Цель, которую кнопка называет сама (args.path); null - клиент возьмёт путь из vid.</summary>
+    private static string PathOf(IEnumerable<MenuItemDto> menu, string cmd) {
+      MenuItemDto item = Flatten(menu).Single(i => i.Cmd == cmd);
+      return item.Args == null ? null : item.Args.AsString("path", null);
     }
     private static IEnumerable<MenuItemDto> Flatten(IEnumerable<MenuItemDto> items) {
       foreach(MenuItemDto i in items) {
@@ -1596,6 +1787,13 @@ namespace X13.Tests {
     private static bool Flag(JSC.JSObject frame, string key) {
       JSC.JSValue v = frame == null ? null : frame[key];
       return v != null && v.Defined && (bool)v;
+    }
+    /// <summary>Кнопка действия MQTT_SN.PLC.&lt;action&gt; строки холста.</summary>
+    private static JSC.JSValue Button(JSC.JSValue row, string action) {
+      return row.Field("buttons").Single(b => b.Value.AsString("cmd", null) == "action:MQTT_SN.PLC." + action).Value;
+    }
+    private static bool Pressed(JSC.JSValue row, string action) {
+      return Button(row, action).AsBool("pressed", false);
     }
   }
 }

@@ -40,12 +40,18 @@ namespace X13.WebUI {
     public bool Readonly;
     public string OptionsKey;
     public JSC.JSValue Options;
+    // Fields of the editor preset (/$YS/TYPES/Editor/<name>) other than its base editor and enum
+    // source - e.g. valueField/noteField of Status. Null when the row's editor is not a preset.
+    public JSC.JSValue EditorArgs;
+    // Кнопки объявленных действий (Helpers/ActionButtons) без нажатости - только у корневой строки
+    // Inspector State: кнопки рисует вид "value", а он у корня State. Null - кнопок нет.
+    public JSC.JSValue Buttons;
     // Hint for the frontend's editor-host "view" mode (currently only "value" is
     // meaningful - see view-row.js) beyond the default vid-prefix rule
     // (inspstate#/inspmanifest# get "value", everything else "row"). Null/empty means
     // "use the default". Set by TopicTreeController's optional resolveEditorView hook -
-    // e.g. InspectorChildrenViewProvider uses it to give a DevicePLC document's "src"
-    // child topic the multi-line/auto-growing JS editor even though it's a Children row.
+    // e.g. InspectorChildrenViewProvider gives "value" to a child its parent describes as
+    // "multiline" in Children (pa0/src), even though it's a Children row.
     public string EditorView;
     // The topic's other view, if it has one: "logram" for a Core/Logram topic, "chart" for one
     // the archivist keeps history for, null for an ordinary topic. Tells the breadcrumb bar of

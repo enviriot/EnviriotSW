@@ -35,6 +35,10 @@ export class X13ContextMenu extends LitElement {
       gap: 2px;
       padding: 3px;
     }
+    /* Разделитель нужен только между toolbar и пунктами под ним. */
+    .toolbar:last-child {
+      border-bottom: 0;
+    }
     .toolbar button {
       align-items: center;
       background: #fff;
@@ -50,6 +54,11 @@ export class X13ContextMenu extends LitElement {
     .item > button:not(:disabled):hover {
       background: #e8f1ff;
       border-color: #8ab4f8;
+    }
+    /* Включённый переключатель в toolbar (например, Trace) - вместо галочки пунктов меню. */
+    .toolbar button.checked {
+      background: #dbeafe;
+      border-color: #2563eb;
     }
     button {
       color: inherit;
@@ -170,6 +179,7 @@ export class X13ContextMenu extends LitElement {
     return html`
       <button
         type="button"
+        class=${item.checked ? 'checked' : ''}
         title=${item.hint || item.text || item.cmd || ''}
         ?disabled=${item.enabled === false}
         @click=${(e) => this.#select(e, item)}>

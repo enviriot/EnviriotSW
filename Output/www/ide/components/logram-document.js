@@ -1,11 +1,23 @@
 import { LitElement, html, css, svg } from '../../lib/lit-all.min.js';
 import './context-menu.js';
 import './breadcrumb-bar.js';
-import '../editors/display-editors.js';
-import { CELL, MIN_LEFT_CELL, blockGeometry, variableGeometry, buildScene, canvasSize, wirePoints, wirePathD } from './logram-scene.js';
+import '../editors/action-buttons.js';
+import { CELL, ICON_SIZE, MIN_LEFT_CELL, blockGeometry, variableGeometry, buildScene, canvasSize, wirePoints, wirePathD } from './logram-scene.js';
 import { hitTest, marqueeIntersections } from './logram-hit-test.js';
 import { LogramViewport } from './logram-viewport.js';
 import { formatConstructorValue, parseConstructorValue } from '../services/value-format.js';
+
+// Мелкие размеры рисунка в px сцены. LABEL_FONT - единый кегль текста блоков и переменных: половина
+// иконки (logram-scene.js) плюс 2 px; стили ниже берут его же. Отступы выводятся из кегля и радиуса
+// точки pin-а. Экспортированы для тестов рисунка.
+export const LABEL_FONT = Math.round(ICON_SIZE / 2) + 2;
+const PIN_RADIUS = 4;
+// Вход с источником не на этой схеме - вертикальный прямоугольник
+const EXTERNAL_PIN = { w: PIN_RADIUS * 4 / 3, h: PIN_RADIUS * 3 };
+export const TEXT_GAP = PIN_RADIUS + Math.round(LABEL_FONT/3);   // подпись от точки pin-а и от края блока
+export const TEXT_BASELINE = Math.round(LABEL_FONT * 0.3);       // базовая линия, при которой строчные стоят по середине строки
+export const TRACE_RISE = PIN_RADIUS;                            // метка Trace над строкой pin-а
+const INSET = PIN_RADIUS;                                 // разделитель и строки конструктора от боковых краёв блока
 
 // The other view of the same topic, for the bar's switch button. A Logram document is only ever
 // opened on a Logram-typed topic, so the Inspector side always exists and the button is constant.
@@ -48,7 +60,7 @@ export class X13LogramDocument extends LitElement {
        elementFromPoint (see LogramViewport.screenToScene), which are client coordinates and do
        not care which ancestor establishes the containing block. */
     .body { flex: 1 1 auto; min-height: 0; overflow: hidden; position: relative; }
-    .plc-controls { margin-top: 12px; }
+    .action-controls { margin-top: 12px; }
     .surface { user-select: none; }
     /* Base cursor is pointer (empty canvas, per hitTest's own rules) - pan-in-progress
        (ctrl+drag, see #onSurfacePointerDown) overrides to grabbing; the four hoverable
@@ -71,34 +83,34 @@ export class X13LogramDocument extends LitElement {
       width: 26px;
     }
     .block-body { fill: #4682b4; }
-    .block-body.configuration-error { stroke: #dc2626; stroke-width: 2; }
+    .block-body.configuration-error { stroke: #dc2626; stroke-width: 3; }
     .block-body.selected, .variable-body.selected { fill: #ff6347; }
-    .variable-body { fill: #4682b4; rx: 4; }
-    .variable-label { fill: #fff; font-family: Consolas, monospace; font-size: 11px; pointer-events: none; }
-    .pin-label { fill: #243447; font-family: Consolas, monospace; font-size: 10px; pointer-events: none; }
-    .pin-trace { fill: #b45309; font-family: Consolas, monospace; font-size: 10px; font-weight: 700; pointer-events: none; }
-    .pin-constant { fill: #6b7280; font-family: Consolas, monospace; font-size: 10px; font-weight: 700; cursor: text; pointer-events: all; }
+    .variable-body { fill: #4682b4; rx: 6; }
+    .variable-label { fill: #fff; font-family: Consolas, monospace; font-size: ${LABEL_FONT}px; pointer-events: none; }
+    .pin-label { fill: #243447; font-family: Consolas, monospace; font-size: ${LABEL_FONT}px; pointer-events: none; }
+    .pin-trace { fill: #000; font-family: Consolas, monospace; font-size: ${LABEL_FONT}px; font-weight: 700; pointer-events: none; }
+    .pin-constant { fill: #6b7280; font-family: Consolas, monospace; font-size: ${LABEL_FONT}px; font-weight: 700; cursor: text; pointer-events: all; }
     .block-icon { pointer-events: none; }
-    .constructor-title, .constructor-argument { fill: #fff; font-family: Consolas, monospace; font-size: 10px; pointer-events: none; }
+    .constructor-title, .constructor-argument { fill: #fff; font-family: Consolas, monospace; font-size: ${LABEL_FONT}px; pointer-events: none; }
     .constructor-argument rect { pointer-events: all; }
     .constructor-argument.pin-error text { fill: #fee2e2; font-weight: 700; }
     .constructor-title { font-weight: 700; }
-    .constructor-divider { stroke: #cbd5e1; stroke-dasharray: 3 2; pointer-events: none; }
+    .constructor-divider { stroke: #cbd5e1; stroke-dasharray: 4 3; pointer-events: none; }
     .pin-dot { pointer-events: none; }
-    .pin-dot.selected { stroke: #ff6347; stroke-width: 2; }
+    .pin-dot.selected { stroke: #ff6347; stroke-width: 3; }
     .pin-error .pin-dot { fill: #dc2626; }
     .pin-error .pin-label { fill: #b91c1c; font-weight: 700; }
-    .wire { fill: none; pointer-events: none; stroke-width: 2; }
-    .wire.selected { stroke: #ff6347 !important; stroke-width: 3; }
+    .wire { fill: none; pointer-events: none; stroke-width: 3; }
+    .wire.selected { stroke: #ff6347 !important; stroke-width: 4; }
     /* wire-hit's own stroke-width (CELL, "a cell across") only approximates
        pointNearSegment's real per-segment rectangle test at corners (SVG stroke
        joins/caps aren't a true capsule) - close enough for :hover cursor feedback;
        hitTest (used for the actual click/menu/drag logic) does the exact math. */
     .pin-hit, .wire-hit, .block-body, .variable-body { cursor: default; }
     .pin-hit { fill: transparent; }
-    .wire-hit { fill: none; stroke: transparent; stroke-width: 18; }
-    .wire-draft { fill: none; pointer-events: none; stroke: #2563eb; stroke-dasharray: 4 3; stroke-width: 2; }
-    .marquee { fill: rgba(37, 99, 235, 0.1); pointer-events: none; stroke: #2563eb; stroke-dasharray: 4 3; }
+    .wire-hit { fill: none; stroke: transparent; stroke-width: ${CELL}; }
+    .wire-draft { fill: none; pointer-events: none; stroke: #2563eb; stroke-dasharray: 6 4; stroke-width: 3; }
+    .marquee { fill: rgba(37, 99, 235, 0.1); pointer-events: none; stroke: #2563eb; stroke-dasharray: 6 4; }
     .grid-bg { fill: #fff; stroke: #cfd8e3; }
     .grid-dots { pointer-events: none; }
     .name-input { border: 1px solid #2563eb; font-family: Consolas, monospace; font-size: 12px; padding: 2px 4px; position: fixed; z-index: 10; }
@@ -123,7 +135,6 @@ export class X13LogramDocument extends LitElement {
     this.constantState = null;
     this.argumentState = null;
     this.unsubscribe = null;
-    this.builtRoot = null;
     this.onKeyDown = (e) => this.#handleKeyDown(e);
   }
 
@@ -141,12 +152,11 @@ export class X13LogramDocument extends LitElement {
       if(this.argumentState && !this.rows.some(row => row.vid === this.argumentState.blockVid && row.constructorRows?.some(a => a.name === this.argumentState.name && a.editable))) this.argumentState = null;
     }
     if(changed.has('view') && this.view !== 'lplc') this.constantState = null;
-    if(changed.has('view') && this.view !== 'lplc') this.argumentState = null;
+    if(changed.has('view')) this.argumentState = null;
   }
 
   updated(changed) {
     if(changed.has('store')) this.#subscribeStore();
-    if(changed.has('rows') || changed.has('view') || changed.has('api') || changed.has('store')) this.#buildOpenedProgram();
     if(changed.has('nameState') && this.nameState) this.renderRoot.querySelector('.name-input')?.focus();
     if(changed.has('argumentState') && this.argumentState && !changed.get('argumentState')) this.renderRoot.querySelector('.argument-input')?.focus();
     if(changed.has('constantState') && this.constantState && changed.get('constantState')?.vid !== this.constantState.vid) {
@@ -160,7 +170,6 @@ export class X13LogramDocument extends LitElement {
     window.removeEventListener('keydown', this.onKeyDown);
     this.constantState = null;
     this.argumentState = null;
-    this.builtRoot = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     super.disconnectedCallback();
@@ -168,7 +177,7 @@ export class X13LogramDocument extends LitElement {
 
   render() {
     const { pinsByParent, rowsByVid } = this.#scene;
-    const plc = this.view === 'lplc' ? this.rows.find((row) => row.editor === 'LogramCanvas') : null;
+    const canvas = this.rows.find((row) => row.editor === 'LogramCanvas');
     let elements = this.#scene.elements;
     if(this.dragState) {
       // Live preview during a drag: override every dragged row's position by the same
@@ -205,7 +214,7 @@ export class X13LogramDocument extends LitElement {
                    (multiples of CELL, where element x/y=0 sits) instead of a cell's
                    center. -->
               <pattern id="grid-cross" x=${-CELL / 2} y=${-CELL / 2} width=${CELL} height=${CELL} patternUnits="userSpaceOnUse">
-                <path d="M ${CELL / 2 - 1.5} ${CELL / 2} h 3 M ${CELL / 2} ${CELL / 2 - 1.5} v 3" stroke="#dde2e8" stroke-opacity="0.6" stroke-width="1"></path>
+                <path d="M ${CELL / 2 - 2} ${CELL / 2} h 4 M ${CELL / 2} ${CELL / 2 - 2} v 4" stroke="#dde2e8" stroke-opacity="0.6" stroke-width="1"></path>
               </pattern>
             </defs>
             <rect class="grid-bg" x=${boxX} y=${boxY} width=${width} height=${height}></rect>
@@ -219,7 +228,7 @@ export class X13LogramDocument extends LitElement {
           <button @click=${() => this.#viewport.zoomBy(1.2)} title="Zoom in">+</button>
           <button @click=${() => this.#viewport.zoomBy(1 / 1.2)} title="Zoom out">-</button>
           <button @click=${() => this.#viewport.reset()} title="Reset view">⟲</button>
-          ${plc ? this.#renderPlcActions(plc) : html``}
+          ${Array.isArray(canvas?.buttons) && canvas.buttons.length ? this.#renderActionButtons(canvas) : html``}
         </div>
       </div>
       ${this.menuState ? html`
@@ -229,7 +238,7 @@ export class X13LogramDocument extends LitElement {
         <input class="name-input" style="left:${this.nameState.x}px;top:${this.nameState.y}px" placeholder=${this.nameState.placeholder}
           @keydown=${this.#onNameKeyDown} @blur=${this.#cancelName}>` : html``}
       ${this.argumentState ? html`
-        <input class="argument-input name-input" aria-label="Constructor argument" style="left:${this.argumentState.x}px;top:${this.argumentState.y}px"
+        <input class="argument-input name-input" aria-label=${this.argumentState.param ? 'Block parameter' : 'Constructor argument'} style="left:${this.argumentState.x}px;top:${this.argumentState.y}px"
           .value=${this.argumentState.text} title=${this.argumentState.preview || ''}
           @pointerdown=${e => e.stopPropagation()} @input=${this.#onArgumentInput}
           @keydown=${this.#onArgumentKeyDown} @blur=${() => { this.argumentState = null; }}>` : html``}
@@ -241,26 +250,17 @@ export class X13LogramDocument extends LitElement {
           @keydown=${this.#onConstantKeyDown} @blur=${this.#onConstantBlur}>` : html``}`;
   }
 
-  #renderPlcActions(plc) {
+  // Кнопки действий корня схемы (у LPLC - Build/Run/Start/Stop типа программы): что показать и что вызвать,
+  // решает сервер (buttons строки холста). Build при открытии тоже вызывает сервер (onOpen действия).
+  #renderActionButtons(canvas) {
     return html`
-      <x13-device-plc-editor class="plc-controls" view="value" .compact=${true} .modified=${plc.plcModified}
-        .state=${plc.value} .rpc=${(cmd) => this.#runPlcAction(plc.vid, cmd)}></x13-device-plc-editor>`;
+      <x13-action-buttons class="action-controls" .compact=${true} .buttons=${canvas.buttons}
+        .rpc=${(cmd) => this.#runAction(canvas.vid, cmd)}></x13-action-buttons>`;
   }
 
-  #buildOpenedProgram() {
-    const root = this.view === 'lplc' ? this.rows.find((row) => row.editor === 'LogramCanvas')?.vid : null;
-    if(!root) {
-      this.builtRoot = null;
-      return;
-    }
-    if(!this.api || this.builtRoot === root) return;
-    this.builtRoot = root;
-    this.#runPlcAction(root, 'action:MQTT_SN.PLC.Build');
-  }
-
-  #runPlcAction(vid, cmd) {
+  #runAction(vid, cmd) {
     if(!this.api) return;
-    return this.api.rpc(vid, cmd).catch((error) => console.warn('lplc action failed', cmd, vid, error));
+    return this.api.rpc(vid, cmd).catch((error) => console.warn('canvas action failed', cmd, vid, error));
   }
 
   #renderElement(el, pins, rowsByVid) {
@@ -295,46 +295,49 @@ export class X13LogramDocument extends LitElement {
         <g class=${pin.pinError ? 'pin-error' : ''} @dblclick=${(e) => { e.stopPropagation(); this.#openInInspector(pin.vid); }}>
           ${pin.pinError ? svg`<title>${isInput ? 'Input' : 'Output'} "${pin.name}" is not in the block's pin catalog.</title>` : svg``}
           <rect class="pin-hit" data-vid=${pin.vid} data-side=${pin.pinDirection} x=${px - CELL / 2} y=${py - CELL / 2} width=${CELL} height=${CELL}></rect>
-          <circle class="pin-dot ${pinSelected ? 'selected' : ''}" cx=${px} cy=${py} r="3" fill=${pin.sourceVid && !pin.sourceLocal ? '#9aa5b1' : (pin.color || '#9aa5b1')}></circle>
-          <text class="pin-label" x=${isInput ? px + 6 : px - 6} y=${py + 3} text-anchor=${isInput ? 'start' : 'end'}>${pin.name}</text>
+          ${this.#renderPinDot(pin, px, py, pinSelected)}
+          <text class="pin-label" x=${isInput ? px + TEXT_GAP : px - TEXT_GAP} y=${py + TEXT_BASELINE} text-anchor=${isInput ? 'start' : 'end'}>${pin.name}</text>
           ${this.view === 'lplc' && isInput && pin.constantEditable ? svg`
-            <text class="pin-constant" x=${px - 6} y=${py} text-anchor="end" dominant-baseline="middle"
+            <text class="pin-constant" x=${px - TEXT_GAP} y=${py} text-anchor="end" dominant-baseline="middle"
               @pointerdown=${(e) => e.stopPropagation()} @dblclick=${(e) => this.#editConstant(e, pin)}>${pin.displayValue || '…'}<title>Double-click to edit the input constant</title></text>`
-            : pin.trace ? svg`<text class="pin-trace" x=${isInput ? px - 6 : px + 6} y=${py - 8} text-anchor=${isInput ? 'end' : 'start'}>${pin.displayValue || ''}</text>` : svg``}
+            : pin.trace ? svg`<text class="pin-trace" x=${isInput ? px - TEXT_GAP : px + TEXT_GAP} y=${py - TRACE_RISE} text-anchor=${isInput ? 'end' : 'start'}>${pin.displayValue || ''}</text>` : svg``}
         </g>`;
     });
     const isSelected = this.#isElementSelected(el.vid);
     return svg`
       <g @dblclick=${() => this.#openInInspector(el.vid)}>
         ${wires}
-        <rect class="block-body ${isSelected ? 'selected' : ''} ${el.configurationError ? 'configuration-error' : ''}" x=${g.x0} y=${g.y0} width=${width} height=${g.y1 - g.y0} rx="3">
+        <rect class="block-body ${isSelected ? 'selected' : ''} ${el.configurationError ? 'configuration-error' : ''}" x=${g.x0} y=${g.y0} width=${width} height=${g.y1 - g.y0} rx="4">
           <title>${el.configurationError ? el.name + ': ' + el.configurationError : el.name}</title>
         </rect>
-        ${this.view === 'lplc' && el.constructorRows?.length ? this.#renderArguments(el, g, pins) : el.constructorArgs?.length ? svg`
-          <text class="constructor-title" x=${g.x0 + 6} y=${g.anchorY + 3}>${el.name} · constructor</text>
+        ${el.constructorRows?.length ? this.#renderArguments(el, g, pins) : el.constructorArgs?.length ? svg`
+          <text class="constructor-title" x=${g.x0 + TEXT_GAP} y=${g.anchorY + TEXT_BASELINE}>${el.name} · constructor</text>
           ${el.constructorArgs.map((label, index) => svg`
-            <text class="constructor-argument" x=${g.x0 + 6} y=${g.anchorY + (index + 1) * CELL + 3}>${label}</text>`)}
-          ${pins.length ? svg`<line class="constructor-divider" x1=${g.x0 + 3} x2=${g.x1 - 3}
+            <text class="constructor-argument" x=${g.x0 + TEXT_GAP} y=${g.anchorY + (index + 1) * CELL + TEXT_BASELINE}>${label}</text>`)}
+          ${pins.length ? svg`<line class="constructor-divider" x1=${g.x0 + INSET} x2=${g.x1 - INSET}
             y1=${g.anchorY + (el.constructorArgs.length + 0.5) * CELL} y2=${g.anchorY + (el.constructorArgs.length + 0.5) * CELL}></line>` : svg``}
-        ` : el.icon ? svg`<image class="block-icon" href=${el.icon} x=${g.x0 + width / 2 - 7} y=${g.y0} width="16" height="16"></image>` : svg``}
+        ` : el.icon ? svg`<image class="block-icon" href=${el.icon} x=${g.x0 + (width - ICON_SIZE) / 2} y=${g.y0} width=${ICON_SIZE} height=${ICON_SIZE}></image>` : svg``}
         ${pinNodes}
       </g>`;
   }
 
+  // Строки над пинами: в LogramPLC - аргументы конструктора (цель меню - виртуальная args.<имя> блока),
+  // в Logram - параметры, дочерние топики блока (цель меню - сам топик <блок>/<имя>). Двойной щелчок по
+  // строке ничего не правит и доходит до блока - открывает его, как щелчок по телу.
   #renderArguments(el, g, pins) {
     const last = Math.max(...el.constructorRows.map(a => a.position));
+    const target = (argument) => this.view === 'lplc' ? el.vid + '/args.' + argument.name : el.vid + '/' + argument.name;
     return svg`
-      ${el.icon ? svg`<image class="block-icon" href=${el.icon} x=${(g.x0 + g.x1) / 2 - 8} y=${g.anchorY - 8} width="16" height="16"></image>` : svg``}
+      ${el.icon ? svg`<image class="block-icon" href=${el.icon} x=${(g.x0 + g.x1 - ICON_SIZE) / 2} y=${g.anchorY - ICON_SIZE / 2} width=${ICON_SIZE} height=${ICON_SIZE}></image>` : svg``}
       ${el.constructorRows.map(argument => svg`
         <g class=${argument.error ? 'constructor-argument pin-error' : 'constructor-argument'}
-          @dblclick=${e => { e.preventDefault(); e.stopPropagation(); }}
-          @contextmenu=${e => { e.preventDefault(); e.stopPropagation(); return this.#openContextMenu(e, el.vid + '/args.' + argument.name); }}>
+          @contextmenu=${e => { e.preventDefault(); e.stopPropagation(); return this.#openContextMenu(e, target(argument)); }}>
           <title>${argument.error || argument.label}</title>
-          <rect x=${g.x0 + 3} y=${g.anchorY + argument.position * CELL - CELL / 2} width=${g.x1 - g.x0 - 6} height=${CELL} fill="transparent"></rect>
-          <text x=${g.x0 + 6} y=${g.anchorY + argument.position * CELL + 3}>${argument.label}</text>
-          <text class="constructor-value" text-anchor="end" x=${g.x1 - 6} y=${g.anchorY + argument.position * CELL + 3}>${argument.text}</text>
+          <rect x=${g.x0 + INSET} y=${g.anchorY + argument.position * CELL - CELL / 2} width=${g.x1 - g.x0 - 2 * INSET} height=${CELL} fill="transparent"></rect>
+          <text x=${g.x0 + TEXT_GAP} y=${g.anchorY + argument.position * CELL + TEXT_BASELINE}>${argument.label}</text>
+          <text class="constructor-value" text-anchor="end" x=${g.x1 - TEXT_GAP} y=${g.anchorY + argument.position * CELL + TEXT_BASELINE}>${argument.text}</text>
         </g>`)}
-      ${pins.length ? svg`<line class="constructor-divider" x1=${g.x0 + 3} x2=${g.x1 - 3}
+      ${pins.length ? svg`<line class="constructor-divider" x1=${g.x0 + INSET} x2=${g.x1 - INSET}
         y1=${g.anchorY + (last + 0.5) * CELL} y2=${g.anchorY + (last + 0.5) * CELL}></line>` : svg``}`;
   }
 
@@ -345,8 +348,8 @@ export class X13LogramDocument extends LitElement {
   // body rect is instead the one shifted, so it still looks vertically centered on
   // the dots. Getting this wrong is what made "enable" render below A01's row.
   //
-  // The Trace label uses #renderBlock's output-pin formula verbatim (+6 outboard,
-  // -8 above the anchor row, anchored start) and hangs off the OUT anchor: a
+  // The Trace label uses #renderBlock's output-pin formula verbatim (+TEXT_GAP outboard,
+  // -TRACE_RISE above the anchor row, anchored start) and hangs off the OUT anchor: a
   // variable has two anchors but one topic, one value and one `trace` flag, so the
   // label has to pick a side, and the side a value leaves by is the one that reads
   // as "this is what this variable now holds". Server side it is the same field on
@@ -358,14 +361,25 @@ export class X13LogramDocument extends LitElement {
     return svg`
       <g @dblclick=${() => this.#openInInspector(el.vid)}>
         ${wires}
-        <rect class="variable-body ${isSelected ? 'selected' : ''}" x=${g.x0} y=${g.y0} width=${g.x1 - g.x0} height=${g.y1 - g.y0} rx="4"></rect>
-        <text class="variable-label" x=${g.x0 + 5} y=${g.y1 - 3}>${el.name}</text>
+        <rect class="variable-body ${isSelected ? 'selected' : ''}" x=${g.x0} y=${g.y0} width=${g.x1 - g.x0} height=${g.y1 - g.y0} rx="6"></rect>
+        <text class="variable-label" x=${g.x0 + TEXT_GAP} y=${g.anchorY + TEXT_BASELINE}>${el.name}</text>
         <rect class="pin-hit" data-vid=${el.vid} data-side="in" x=${g.x0 - CELL / 2} y=${g.anchorY - CELL / 2} width=${CELL} height=${CELL}></rect>
-        <circle class="pin-dot" cx=${g.x0} cy=${g.anchorY} r="3" fill=${el.sourceVid && !el.sourceLocal ? '#9aa5b1' : (el.color || '#9aa5b1')}></circle>
+        ${this.#renderPinDot(el, g.x0, g.anchorY, false)}
         <rect class="pin-hit" data-vid=${el.vid} data-side="out" x=${g.x1 - CELL / 2} y=${g.anchorY - CELL / 2} width=${CELL} height=${CELL}></rect>
-        <circle class="pin-dot" cx=${g.x1} cy=${g.anchorY} r="3" fill=${el.color || '#9aa5b1'}></circle>
-        ${el.trace ? svg`<text class="pin-trace" x=${g.x1 + 6} y=${g.anchorY - 8} text-anchor="start">${el.displayValue || ''}</text>` : svg``}
+        <circle class="pin-dot" cx=${g.x1} cy=${g.anchorY} r=${PIN_RADIUS} fill=${el.color || '#9aa5b1'}></circle>
+        ${el.trace ? svg`<text class="pin-trace" x=${g.x1 + TEXT_GAP} y=${g.anchorY - TRACE_RISE} text-anchor="start">${el.displayValue || ''}</text>` : svg``}
       </g>`;
+  }
+
+  // Точка pin-а или входа переменной. Источник, который есть, но не нарисован на этой схеме (sourceVid без
+  // sourceLocal: внешний топик в Logram, Logram.bind переменной LogramPLC), провода не даёт - вход тогда
+  // серый прямоугольник, как в ES, а не кружок: по нему видно, что вход занят извне.
+  #renderPinDot(row, x, y, selected) {
+    const cls = selected ? 'pin-dot selected' : 'pin-dot';
+    if(row.sourceVid && !row.sourceLocal) {
+      return svg`<rect class=${cls} x=${x - EXTERNAL_PIN.w / 2} y=${y - EXTERNAL_PIN.h / 2} width=${EXTERNAL_PIN.w} height=${EXTERNAL_PIN.h} fill="#9aa5b1"></rect>`;
+    }
+    return svg`<circle class=${cls} cx=${x} cy=${y} r=${PIN_RADIUS} fill=${row.color || '#9aa5b1'}></circle>`;
   }
 
   // Points come from wirePoints (logram-scene.js) - the same ones hit-testing walks.
@@ -391,7 +405,6 @@ export class X13LogramDocument extends LitElement {
   #subscribeStore() {
     this.unsubscribe?.();
     this.unsubscribe = null;
-    this.builtRoot = null;
     this.constantState = null;
     this.rows = [];
     this.#viewport.reset();
@@ -402,18 +415,28 @@ export class X13LogramDocument extends LitElement {
   }
 
   #openInInspector(vid) {
-    const path = this.#topicPath(vid);
-    this.dispatchEvent(new CustomEvent('segment-command', { detail: { cmd: 'open', path }, bubbles: true, composed: true }));
+    this.#segmentCommand('open', this.#topicPath(vid));
   }
 
-  // The topic a row stands for. An LPLC pin (lplc#<block>/in.A, lplc#<block>/out.Q - see
-  // LplcModel.PinVid) is a key of its block's LPLC.in/LPLC.out, so it stands for the block.
+  // Up through inspector-document.js to app-shell.js#onSegmentCommand: 'open' navigates the
+  // Inspector, 'show-in-workspace' reveals the path in the Workspace tree, 'copy-path' puts it on
+  // the clipboard - the same commands the breadcrumb bar sends.
+  #segmentCommand(cmd, path) {
+    this.dispatchEvent(new CustomEvent('segment-command', { detail: { cmd, path }, bubbles: true, composed: true }));
+  }
+
+  // The topic a row stands for. A field part names an anchor of that topic, not another topic: a
+  // Logram variable's dot (logram#<variable>#in). An LPLC pin (lplc#<block>/in.A, lplc#<block>/out.Q
+  // - see LplcModel.PinVid) is a key of its block's LPLC.in/LPLC.out, and a constructor row
+  // (lplc#<block>/args.Seed) a key of its LPLC.args, so both stand for the block.
   #topicPath(vid) {
-    const path = vid.slice(vid.indexOf('#') + 1);
+    const rest = vid.slice(vid.indexOf('#') + 1);
+    const field = rest.indexOf('#');
+    const path = field < 0 ? rest : rest.slice(0, field);
     if(this.view !== 'lplc') return path;
     const slash = path.lastIndexOf('/');
     const last = path.slice(slash + 1);
-    return slash > 0 && (last.startsWith('in.') || last.startsWith('out.')) ? path.slice(0, slash) : path;
+    return slash > 0 && /^(?:in|out|args)\./.test(last) ? path.slice(0, slash) : path;
   }
 
   #selectWire(e, vid) {
@@ -540,7 +563,13 @@ export class X13LogramDocument extends LitElement {
     if(!this.api) return;
     const hit = this.#hitAt(e.clientX, e.clientY);
     if(hit?.type === 'element') { await this.#openContextMenu(e, hit.el.vid); return; }
-    if(hit?.type === 'pin') { await this.#openContextMenu(e, hit.pin.vid); return; }
+    if(hit?.type === 'pin') {
+      // Точки переменной (и Pin LogramPLC, нарисованного переменной) - её pin-ы: vid элемента с полем
+      // in/out (LogramViewProvider.BuildMenu, LplcModel.Resolve).
+      const variable = this.#scene.rowsByVid.get(hit.pin.vid)?.editor === 'LogramVariable';
+      await this.#openContextMenu(e, variable ? hit.pin.vid + '#' + hit.pin.side : hit.pin.vid);
+      return;
+    }
     if(hit?.type === 'wire') return;
     const canvasVid = this.rows.find((row) => row.editor === 'LogramCanvas')?.vid;
     if(!canvasVid) return;
@@ -574,6 +603,18 @@ export class X13LogramDocument extends LitElement {
     const menuState = this.menuState;
     this.menuState = null;
     if(!cmd || !menuState?.vid || !this.api) return;
+    if(this.view === 'logram' && cmd === 'set-param') {
+      this.api.rpc(menuState.vid, cmd, item?.args).catch(error => console.warn('parameter edit failed', error));
+      return;
+    }
+    if(this.view === 'logram' && cmd === 'edit-param') {
+      const blockVid = menuState.vid.slice(0, menuState.vid.lastIndexOf('/'));
+      const name = item?.args?.name;
+      const parameter = this.rows.find(r => r.vid === blockVid)?.constructorRows?.find(a => a.name === name);
+      if(!parameter?.editable) return;
+      this.argumentState = { vid: menuState.vid, blockVid, name, x: menuState.x, y: menuState.y, param: true, text: item?.args?.text ?? '' };
+      return;
+    }
     if(this.view === 'lplc' && cmd === 'set-arg') {
       this.api.rpc(menuState.vid, cmd, item?.args).catch(error => console.warn('constructor edit failed', error));
       return;
@@ -604,19 +645,20 @@ export class X13LogramDocument extends LitElement {
       this.#askName(menuState, cmd, {}, item);
       return;
     }
-    // Pin context menu (LogramPaletteBuilder.BuildPinMenu) - Open/Show in Workspace
-    // are generic topic navigation, handled entirely client-side (no req.rpc);
-    // Trace/Delete are real server commands (LogramViewProvider.ExecuteRpc / the
-    // generic WorkspaceRpcDispatcher.Execute it falls back to).
+    // Toolbar of a Logram menu (LogramPaletteBuilder.Toolbar) - Open/Show in Workspace/Copy path
+    // are generic topic navigation, handled entirely client-side (no req.rpc). Show in Workspace and
+    // Copy path may name their own target (args.path): an input's source, an LPLC pin's manifest
+    // field (<block>/#LPLC.in.A). Trace/Disconnect/Delete are real server commands
+    // (LogramViewProvider.ExecuteRpc / the generic TopicRpcDispatcher.Execute it falls back to).
     if(cmd === 'open') {
-      this.#openInInspector(menuState.vid);
+      this.#segmentCommand(cmd, this.#topicPath(menuState.vid));
       return;
     }
-    if(cmd === 'show-in-workspace') {
-      this.#showInWorkspace(menuState.vid);
+    if(cmd === 'show-in-workspace' || cmd === 'copy-path') {
+      this.#segmentCommand(cmd, item?.args?.path || this.#topicPath(menuState.vid));
       return;
     }
-    if(cmd === 'delete' || cmd === 'trace' || cmd.startsWith('add:') || (this.view === 'lplc' && LPLC_RPC_COMMAND.test(cmd))) {
+    if(cmd === 'delete' || cmd === 'trace' || cmd === 'unbind' || cmd.startsWith('add:') || (this.view === 'lplc' && LPLC_RPC_COMMAND.test(cmd))) {
       this.api.rpc(menuState.vid, cmd).catch((error) => console.warn('logram req.rpc failed', cmd, menuState.vid, error));
     }
   }
@@ -647,6 +689,11 @@ export class X13LogramDocument extends LitElement {
 
   #onArgumentInput(e) {
     e.currentTarget.setCustomValidity('');
+    // Текст параметра Logram разбирает сервер по виду параметра; предпросмотр формата - только у LogramPLC.
+    if(this.argumentState.param) {
+      this.argumentState = { ...this.argumentState, text: e.currentTarget.value };
+      return;
+    }
     try {
       const value = parseConstructorValue(e.currentTarget.value);
       this.argumentState = { ...this.argumentState, text: e.currentTarget.value, preview: formatConstructorValue(value, this.argumentState.format).text };
@@ -661,8 +708,8 @@ export class X13LogramDocument extends LitElement {
     const state = this.argumentState;
     const input = e.currentTarget;
     try {
-      const value = parseConstructorValue(input.value);
-      await this.api.rpc(state.vid, 'set-arg', { name: state.name, value });
+      if(state.param) await this.api.rpc(state.vid, 'set-param', { name: state.name, text: input.value });
+      else await this.api.rpc(state.vid, 'set-arg', { name: state.name, value: parseConstructorValue(input.value) });
       if(this.argumentState === state) this.argumentState = null;
     } catch(error) {
       input.setCustomValidity(String(error?.message || error));
@@ -679,8 +726,8 @@ export class X13LogramDocument extends LitElement {
     e.stopPropagation();
     if(this.view !== 'lplc' || pin.pinDirection !== 'in' || !pin.constantEditable || !this.api) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const fontSize = 10 * this.#viewport.scale;
-    const width = Math.max(90, rect.width + fontSize * 2);
+    const fontSize = LABEL_FONT * this.#viewport.scale;
+    const width = Math.max(9 * LABEL_FONT, rect.width + fontSize * 2);
     this.menuState = null;
     this.nameState = null;
     this.constantState = { vid: pin.vid, value: pin.displayValue || '', x: Math.max(4, rect.right - width), y: rect.top + rect.height / 2, width, fontSize, saving: false };
@@ -736,15 +783,6 @@ export class X13LogramDocument extends LitElement {
       input.setCustomValidity(error?.message || 'Unable to save the input constant.');
       input.reportValidity();
     }
-  }
-
-  // Mirrors #openInInspector's event shape (same vid-to-path slice, same bubbling
-  // segment-command up through inspector-document.js to app-shell.js), just a
-  // different cmd - app-shell.js#onSegmentCommand routes 'show-in-workspace' to the
-  // Workspace tree instead of navigating the Inspector.
-  #showInWorkspace(vid) {
-    const path = this.#topicPath(vid);
-    this.dispatchEvent(new CustomEvent('segment-command', { detail: { cmd: 'show-in-workspace', path }, bubbles: true, composed: true }));
   }
 
   #closeMenu() {

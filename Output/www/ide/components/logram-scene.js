@@ -2,12 +2,18 @@
 // (logram-document.js), hit-test и рамка выделения (logram-hit-test.js) берут одни и те же числа и
 // разойтись не могут.
 
-export const CELL = 18;
+// Основной размер сцены - иконка блока. Однострочный блок ровно по иконке, клетка на 2 px больше:
+// между блоками соседних строк остаётся по 1 px от каждого. Кегль текста (logram-document.js) -
+// половина иконки плюс 2 px. Ширину блока сервер оценивает в клетках по числу символов
+// (LogramGraphController.BuildLayout: 0,4 клетки на символ имени pin-а, треть клетки - в строках
+// параметров), поэтому символ шрифта должен оставаться уже трети клетки.
+export const ICON_SIZE = 22;
+export const CELL = ICON_SIZE + 2;
 // How far a block's drawn body reaches above its first pin row and below its last one:
 // a hair under the half-cell the layout actually reserves, so two blocks placed on
 // adjacent rows keep a 2px seam between them instead of their edges touching and
 // reading as one shape.
-const BLOCK_EDGE = CELL / 2 - 1;
+const BLOCK_EDGE = ICON_SIZE / 2;
 // Half a cell of white beyond the content on every side (canvasSize). The SVG viewport
 // clips at the canvas edge, so without it a wire routed along the topmost row - or an
 // element's own border - draws with half its stroke outside and comes out visibly thinner
